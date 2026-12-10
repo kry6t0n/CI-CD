@@ -1,0 +1,8 @@
+__pycache__/
+*.log
+demo-results.json
+pilot-workspaces/
+.env*
+*.zip
+.local/
+evidence/

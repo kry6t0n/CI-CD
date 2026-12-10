@@ -1,0 +1,38 @@
+name: Deployment pilot - Windows and Linux tests only
+on:
+  workflow_dispatch:
+  push:
+    paths: ['**.py', 'projects.json', '.github/workflows/pilot-tests.yml']
+  pull_request:
+    paths: ['**.py', 'projects.json', '.github/workflows/pilot-tests.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pilot-tests-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  isolated-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test release, verified backups, rollback and notification outbox
+        run: python -m unittest -v test_deploykit
+      - name: Exercise good and broken releases
+        run: python demo.py --all-projects
+      - name: Fetch disposable PostgreSQL image
+        if: runner.os == 'Linux'
+        run: docker pull postgres:15
+      - name: Verify real PostgreSQL backup and restore
+        if: runner.os == 'Linux'
+        env:
+          DEPLOYKIT_POSTGRES_TEST: '1'
+        run: python -m unittest -v test_postgres
+      # No deploy job, no self-hosted runner, no secrets, no production addresses.

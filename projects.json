@@ -1,0 +1,45 @@
+{
+  "environment": "test",
+  "production_enabled": false,
+  "notifications": {
+    "mode": "local-test-receiver",
+    "future_channels": ["corporate-email", "telegram", "max"],
+    "recipients": [],
+    "credentials_configured": false
+  },
+  "projects": [
+    {
+      "id": "novotent",
+      "name": "Авторасчётка",
+      "platform": "windows",
+      "source_directory_hint": "novotentxslx",
+      "status": "not-connected",
+      "test_target": null,
+      "backup_requirements": ["PostgreSQL pg_dump and verified restore", "SQLite chat backup", "attachments", "configuration", "previous release"],
+      "quiesce_requirements": ["stop new calculations and writes", "wait for running Excel jobs", "pause chat mail worker"],
+      "checks": ["login", "department lists", "chat", "synthetic Excel calculation", "candidate mail disabled"]
+    },
+    {
+      "id": "designer",
+      "name": "3D-визуализатор",
+      "platform": "linux",
+      "source_directory_hint": "easy_designer_easy",
+      "status": "not-connected",
+      "test_target": null,
+      "backup_requirements": ["mounted data directory", "configuration", "previous release/image digest"],
+      "quiesce_requirements": ["stop writes and background generation jobs"],
+      "checks": ["Next.js build", "HTTP readiness", "load scene", "synthetic hangar geometry", "save and reopen test project"]
+    },
+    {
+      "id": "transcriber",
+      "name": "Транскрибатор",
+      "platform": "linux",
+      "source_directory_hint": "transcribator-audio-pc_screen",
+      "status": "not-connected",
+      "test_target": null,
+      "backup_requirements": ["queue and database snapshot", "audio/image inputs and results", "configuration", "previous image digests"],
+      "quiesce_requirements": ["stop intake and task leasing", "drain or safely checkpoint active workers", "block candidate access to production queues and shares"],
+      "checks": ["portal", "voice-api health", "screen-server health", "model readiness", "synthetic short audio", "synthetic image", "no production jobs processed"]
+    }
+  ]
+}
