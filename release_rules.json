@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "production_enabled": false,
+  "projects": {
+    "novotent": {
+      "components": ["frontend", "backend"],
+      "rules": [
+        {"paths": ["src/", "public/"], "components": ["frontend"], "checks": ["frontend-tests", "frontend-build", "login-and-department-smoke"]},
+        {"paths": ["src/pages/HomePage/TZV5", "src/pages/HomePage/sales", "src/pages/HomePage/SalesTZPreview"], "components": ["frontend"], "checks": ["sales-workflow", "department-transfer", "api-contract"], "review": ["sales-data-contract"]},
+        {"paths": ["src/pages/HomePage/TableKTO", "src/pages/HomePage/Stroitel", "src/pages/HomePage/Economist", "src/pages/HomePage/KpPostavka", "src/pages/HomePage/GeneralDirector", "src/pages/HomePage/constructor", "src/pages/HomePage/GeometryD", "src/data/geometry"], "components": ["frontend"], "checks": ["native-excel", "department-transfer", "api-contract"], "review": ["department-data-contract"]},
+        {"paths": ["backend/"], "components": ["backend"], "checks": ["backend-tests", "signed-auth", "department-transfer", "backup-restore"], "review": ["data-and-backward-compatibility"]},
+        {"paths": ["backend/modules/hangar_chat.py", "backend/backup_chat.py"], "components": ["backend"], "checks": ["chat-permissions", "chat-history", "sqlite-backup-api"], "review": ["chat-worker-and-schema"]},
+        {"paths": ["backend/modules/norms_", "backend/modules/mounting", "backend/modules/geometry_", "backend/modules/excel_", "backend/modules/spreadsheet_"], "components": ["backend"], "checks": ["native-excel", "department-transfer", "geometry-B-and-D"], "review": ["calculation-contract"]},
+        {"paths": ["package.json", "package-lock.json"], "components": ["frontend"], "checks": ["clean-dependency-install", "frontend-tests", "frontend-build"], "review": ["dependency-update"]},
+        {"paths": ["backend/requirements"], "components": ["backend"], "checks": ["clean-dependency-install", "native-excel"], "review": ["dependency-update"]},
+        {"paths": ["scripts/", "deploy/", "START-", "compose", ".github/", ".env"], "components": ["frontend", "backend"], "checks": ["full-project-smoke", "rollback"], "review": ["deployment-or-environment"]}
+      ]
+    },
+    "designer": {
+      "components": ["web", "image-worker"],
+      "rules": [
+        {"paths": ["src/", "public/", "config/", "next.config", "tsconfig"], "components": ["web"], "checks": ["frontend-tests", "next-build", "scene-load", "camera-save-load"]},
+        {"paths": ["src/components/scene/", "src/components/forms/", "src/types/", "src/app/api/render-screenshot", "src/app/api/geometry/screenshots"], "components": ["web"], "checks": ["geometry-preview", "screenshot-render", "saved-config-compatibility"], "review": ["geometry-and-config-contract"]},
+        {"paths": ["src/lib/geometry", "src/lib/camera", "src/config/", "src/app/api/geometry", "src/app/api/camera"], "components": ["web"], "checks": ["geometry-preview", "camera-save-load"], "review": ["geometry-and-saved-format"]},
+        {"paths": ["src/lib/enhancements", "src/app/api/enhancements", "src/app/enhancements"], "components": ["web"], "checks": ["image-worker-contract", "job-persistence"], "review": ["image-queue-compatibility"]},
+        {"paths": ["gpu/"], "components": ["image-worker"], "checks": ["model-readiness", "synthetic-image", "job-persistence"], "review": ["gpu-capacity-and-drain"]},
+        {"paths": ["package.json", "package-lock.json", "Dockerfile"], "components": ["web"], "checks": ["clean-dependency-install", "next-build", "full-project-smoke"], "review": ["dependency-or-image-update"]},
+        {"paths": ["scripts/", "deploy/", "docker-compose", "gpu-image", "gpu-model", ".github/", ".env"], "components": ["web", "image-worker"], "checks": ["full-project-smoke", "rollback"], "review": ["deployment-or-model-config"]}
+      ]
+    },
+    "transcriber": {
+      "components": ["screen-server", "screen-workers", "voice-api", "voice-diarizer", "voice-model", "screen-model", "report-model", "portal", "desktop-agent"],
+      "rules": [
+        {"paths": ["screen/server/static/"], "components": ["screen-server"], "checks": ["screen-ui", "screen-login", "screen-readiness"]},
+        {"paths": ["screen/server/"], "exclude": ["screen/server/static/"], "components": ["screen-server"], "checks": ["screen-api", "sqlite-backup-api", "screen-worker-contract", "voice-api-contract"], "review": ["screen-schema-and-api-compatibility"]},
+        {"paths": ["screen/vision/"], "components": ["screen-workers"], "checks": ["screen-worker-contract", "synthetic-image", "job-persistence"], "review": ["worker-drain"]},
+        {"paths": ["voice/orchestrator/"], "components": ["voice-api"], "checks": ["voice-api", "synthetic-audio", "voice-model-contract", "job-persistence"], "review": ["voice-queue-and-schema-compatibility"]},
+        {"paths": ["voice/diarizer/"], "components": ["voice-diarizer"], "checks": ["model-readiness", "synthetic-audio"], "review": ["gpu-capacity-and-drain"]},
+        {"paths": ["voice/audio/", "voice/transcriber/"], "components": ["voice-model"], "checks": ["model-readiness", "synthetic-audio"], "review": ["model-release"]},
+        {"paths": ["portal/"], "components": ["portal"], "checks": ["portal-page", "portal-status-contract"]},
+        {"paths": ["screen/client/"], "components": ["desktop-agent"], "checks": ["agent-build", "agent-policy-contract"], "review": ["separate-client-distribution"]},
+        {"paths": ["compose", "voice/docker-compose", "screen/compose", "gpu-node", "scripts/", "deploy/", ".github/", ".env", "voice/.env"], "components": ["screen-server", "screen-workers", "voice-api", "voice-diarizer", "voice-model", "screen-model", "report-model", "portal"], "checks": ["full-project-smoke", "rollback"], "review": ["deployment-and-model-topology"]}
+      ]
+    }
+  }
+}

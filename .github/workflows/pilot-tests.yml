@@ -2,9 +2,9 @@ name: Deployment pilot - Windows and Linux tests only
 on:
   workflow_dispatch:
   push:
-    paths: ['**.py', 'projects.json', '.github/workflows/pilot-tests.yml']
+    paths: ['**.py', 'projects.json', 'release_rules.json', '.github/workflows/pilot-tests.yml']
   pull_request:
-    paths: ['**.py', 'projects.json', '.github/workflows/pilot-tests.yml']
+    paths: ['**.py', 'projects.json', 'release_rules.json', '.github/workflows/pilot-tests.yml']
 permissions:
   contents: read
 concurrency:
@@ -25,6 +25,8 @@ jobs:
           python-version: '3.12'
       - name: Test release, verified backups, rollback and notification outbox
         run: python -m unittest -v test_deploykit
+      - name: Test component selection and exact Git release comparisons
+        run: python -m unittest -v test_release_plan
       - name: Check tracked files for credentials and private data
         run: python check_public_files.py
       - name: Exercise good and broken releases
