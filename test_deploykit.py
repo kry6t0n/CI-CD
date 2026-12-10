@@ -105,6 +105,46 @@ class DeployTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'integrity'):
                 pilot.restore_snapshot(result['run'], 'bad-restore')
 
+    def test_backup_verifier_cannot_modify_snapshot_silently(self):
+        import sys
+        with fixture(self.root) as state:
+            pilot=Pilot(self.root)
+            pilot.config['hooks']['verify_backup']=[sys.executable,'-c',
+                "import os,pathlib; (pathlib.Path(os.environ['DEPLOY_DATA'])/'unexpected.txt').write_text('test-only')"]
+            result=pilot.deploy(self.root/'incoming/good')
+            self.assertEqual(result['status'],'rejected')
+            self.assertNotIn('start_candidate',state['events'])
+
+    def test_sqlite_wal_backup_is_consistent_and_restorable(self):
+        import sqlite3
+        import sys
+        from contextlib import closing
+        with fixture(self.root):
+            database=self.root/'data/queue.db'
+            with closing(sqlite3.connect(database)) as live:
+                live.execute('PRAGMA journal_mode=WAL')
+                live.execute('CREATE TABLE jobs(value TEXT)')
+                live.execute("INSERT INTO jobs VALUES('synthetic job')");live.commit()
+                pilot=Pilot(self.root)
+                pilot.config['hooks']['export_data']=[sys.executable,'-c',
+                    "import os,pathlib,sqlite3; p=pathlib.Path(os.environ['DEPLOY_DATA'])/'queue.db'; s=sqlite3.connect(p); d=sqlite3.connect(str(p)+'.backup'); s.backup(d); d.close(); s.close()"]
+                result=pilot.deploy(self.root/'incoming/good')
+                self.assertEqual(result['status'],'success',result)
+                restored=pilot.restore_snapshot(result['run'],'sqlite-restore')
+                with closing(sqlite3.connect('file:'+(restored/'data/queue.db').as_posix()+'?mode=ro&immutable=1',uri=True)) as check:
+                    self.assertEqual(check.execute('SELECT value FROM jobs').fetchall(),[('synthetic job',)])
+                self.assertFalse(any((restored/'data').glob('*-wal')))
+
+    def test_live_sqlite_without_backup_export_blocks_deployment(self):
+        import sqlite3
+        from contextlib import closing
+        with fixture(self.root) as state:
+            with closing(sqlite3.connect(self.root/'data/queue.db')) as db:
+                db.execute('CREATE TABLE jobs(value TEXT)')
+            result=Pilot(self.root).deploy(self.root/'incoming/good')
+            self.assertEqual(result['status'],'rejected')
+            self.assertNotIn('start_candidate',state['events'])
+
     def test_backup_failure_prevents_starting_candidate(self):
         for failure in ('quiesce', 'export_data', 'verify_backup'):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as folder, fixture(folder, failure) as state:

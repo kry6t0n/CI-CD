@@ -144,5 +144,5 @@ if __name__ == '__main__':
     config = json.loads((root / 'project.json').read_text(encoding='utf-8'))
     result = local_request(config['control_url'] + '/hook', json.dumps({
         'hook': sys.argv[1], 'release': os.environ['DEPLOY_RELEASE'],
-        'data': os.environ['DEPLOY_DATA']}).encode())
+        'data': os.environ['DEPLOY_DATA']}).encode(), timeout=config.get('control_timeout', 3))
     sys.exit(0 if result.get('accepted') else 1)

@@ -37,19 +37,43 @@ def tree_digest(root):
     return result
 
 
+SQLITE_SUFFIXES = ('.db', '.sqlite', '.sqlite3')
+
+def sqlite_sidecar(name):
+    return any(name.endswith(suffix + tail) for suffix in SQLITE_SUFFIXES for tail in ('-wal','-shm'))
+
+def snapshot_manifest(root):
+    """Use SQLite backup-API exports, never a live database/WAL file copy."""
+    result={}
+    for path in sorted(root.rglob('*')):
+        if sqlite_sidecar(path.name):
+            continue
+        if path.is_symlink() or getattr(path.lstat(),'st_file_attributes',0)&0x400:
+            raise ValueError('Links are forbidden in backup data')
+        if not path.is_file():
+            continue
+        source=path
+        if path.suffix in SQLITE_SUFFIXES:
+            source=path.with_suffix(path.suffix+'.backup')
+            if not source.is_file():
+                raise ValueError('A consistent SQLite backup-API export is required')
+        result[path.relative_to(root).as_posix()]=hashlib.sha256(source.read_bytes()).hexdigest()
+    return result
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
 
 
-def local_request(url, data=None):
+def local_request(url, data=None, timeout=3):
     parsed = urlparse(url)
     if parsed.scheme != 'http' or not parsed.hostname or not ipaddress.ip_address(parsed.hostname).is_loopback:
         raise ValueError('Pilot permits HTTP only on numeric loopback addresses')
     if parsed.username or parsed.password:
         raise ValueError('Credentials in URL are forbidden')
     request = urllib.request.Request(url, data=data, headers={'Content-Type': 'application/json'})
-    with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(request, timeout=3) as response:
+    with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(request, timeout=timeout) as response:
         return json.load(response)
 
 
@@ -178,16 +202,23 @@ class Pilot:
                 self.hook('export_data', old, run, data)
                 backup = self.root / 'backups' / run
                 backup.mkdir()
-                before_data = tree_digest(data)
+                before_data = snapshot_manifest(data)
                 before_release = tree_digest(old)
                 before_shared = tree_digest(self.root / 'shared')
-                shutil.copytree(data, backup / 'data')
+                shutil.copytree(data, backup / 'data', ignore=lambda folder,names:[
+                    name for name in names if sqlite_sidecar(name) or Path(name).suffix in SQLITE_SUFFIXES])
+                for exported in (backup/'data').rglob('*.backup'):
+                    original=exported.with_suffix('')
+                    if original.suffix in SQLITE_SUFFIXES:
+                        shutil.copy2(exported,original)
                 shutil.copytree(old, backup / 'release')
                 shutil.copytree(self.root / 'shared', backup / 'shared')
-                if tree_digest(data) != before_data or tree_digest(backup / 'data') != before_data or tree_digest(backup / 'release') != before_release or tree_digest(backup / 'shared') != before_shared or tree_digest(self.root / 'shared') != before_shared:
+                if snapshot_manifest(data) != before_data or tree_digest(backup / 'data') != before_data or tree_digest(backup / 'release') != before_release or tree_digest(backup / 'shared') != before_shared or tree_digest(self.root / 'shared') != before_shared:
                     raise ValueError('Backup changed during copy or failed verification')
                 write_json(backup / 'manifest.json', {'data': before_data, 'release': before_release, 'shared': before_shared, 'previous': previous})
                 self.hook('verify_backup', old, run, backup / 'data')
+                if tree_digest(backup/'data') != before_data or tree_digest(backup/'release') != before_release or tree_digest(backup/'shared') != before_shared:
+                    raise ValueError('Backup verifier modified the protected snapshot')
                 shutil.copytree(backup / 'data', trial)
                 phase('validating')
                 self.hook('start_candidate', candidate, run, trial)
