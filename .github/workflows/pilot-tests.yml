@@ -25,6 +25,8 @@ jobs:
           python-version: '3.12'
       - name: Test release, verified backups, rollback and notification outbox
         run: python -m unittest -v test_deploykit
+      - name: Check tracked files for credentials and private data
+        run: python check_public_files.py
       - name: Exercise good and broken releases
         run: python demo.py --all-projects
       - name: Fetch disposable PostgreSQL image
