@@ -23,7 +23,10 @@ class PostgresBackupTests(unittest.TestCase):
                    '--tmpfs', '/var/lib/postgresql/data', '-e', 'POSTGRES_USER=pilot', '-e', 'POSTGRES_DB=pilot',
                    '-e', 'POSTGRES_PASSWORD=synthetic-test-only', 'postgres:15', stdout=subprocess.DEVNULL)
             for attempt in range(40):
-                probe = subprocess.run(['docker', 'exec', container, 'pg_isready', '-U', 'pilot'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                # The image first starts a temporary Unix-socket-only server.
+                # Wait for final TCP readiness so initialization cannot restart
+                # PostgreSQL between this probe and the first SQL statement.
+                probe = subprocess.run(['docker', 'exec', container, 'pg_isready', '-h', '127.0.0.1', '-U', 'pilot'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
                 if probe.returncode == 0:
                     break
                 time.sleep(.5)
