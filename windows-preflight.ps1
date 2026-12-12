@@ -6,7 +6,7 @@ $result.projectExists=Test-Path -LiteralPath $root -PathType Container
 $result.pythonExists=Test-Path -LiteralPath (Join-Path $root '.venv\Scripts\python.exe') -PathType Leaf
 $result.localEnvironmentExists=Test-Path -LiteralPath (Join-Path $root '.env') -PathType Leaf
 $result.productionEnvironmentExists=Test-Path -LiteralPath (Join-Path $root '.env_global') -PathType Leaf
-foreach($tool in @('node','gh','pg_dump','pg_restore','psql')) {
+foreach($tool in @('node','git','gh','pg_dump','pg_restore','psql')) {
   $result[$tool+'Available']=[bool](Get-Command $tool -ErrorAction SilentlyContinue)
 }
 $result.excelRegistered=[bool](Get-Item -LiteralPath 'Registry::HKEY_CLASSES_ROOT\Excel.Application' -ErrorAction SilentlyContinue)

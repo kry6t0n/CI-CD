@@ -140,6 +140,18 @@ Write-Host 'Tools prepared in a separate directory. Production deployment remain
 $authorized=$false
 $reasonCode='GITHUB_LOGIN_FAILED'
 if(-not $SkipLogin){
+    # HTTPS login configures Git's credential helper after browser approval.
+    # Check Git first, rather than failing after the device flow has completed.
+    $phase='git-prerequisite';$reasonCode='GIT_NOT_FOUND'
+    if(-not (Get-Command git -ErrorAction SilentlyContinue)){
+        $gitDirectory=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Git\cmd'
+        if(Test-Path -LiteralPath (Join-Path $gitDirectory 'git.exe')){$env:PATH=$gitDirectory+';'+$env:PATH}
+    }
+    if(-not (Get-Command git -ErrorAction SilentlyContinue)){
+        Write-Host 'Install Git for Windows with command-line/third-party PATH support, then rerun SETUP-WINDOWS.cmd.'
+        throw 'Git for Windows is required before GitHub HTTPS login'
+    }
+    $reasonCode='GITHUB_LOGIN_FAILED'
     $phase='github-device-login'
     $check=New-Object System.Diagnostics.Process
     $check.StartInfo.FileName=$gh;$check.StartInfo.Arguments='auth status --hostname github.com'

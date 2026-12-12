@@ -2,6 +2,8 @@ WINDOWS VM: ONE-TIME PREPARATION
 
 1. Copy and unpack this entire kit into a separate folder on the VM.
 2. Double-click SETUP-WINDOWS.cmd. Do not run the old application updater.
+   Git for Windows must be installed for GitHub HTTPS credential setup. Select
+   "Git from the command line and also from 3rd-party software" in its installer.
 3. If GitHub login is requested, finish the device login yourself in your browser.
    Do not send the device code, password or a token to chat.
 4. Send installation-report.json from this kit folder.
