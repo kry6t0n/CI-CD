@@ -10,8 +10,9 @@ param(
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $phase='initialization'
+$reasonCode='UNEXPECTED_FAILURE'
 trap {
-    @{schema=1;status='failed';phase=$phase;errorType=$_.Exception.GetType().Name;productionEnabled=$false} |
+    @{schema=1;status='failed';phase=$phase;reasonCode=$reasonCode;bootstrapCommit=$bootstrapCommit;errorType=$_.Exception.GetType().Name;productionEnabled=$false} |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'installation-report.json') -Encoding UTF8
     Write-Host ('Setup stopped at '+$phase+'. Send installation-report.json; production was not enabled.')
     exit 1
@@ -30,6 +31,7 @@ if(Test-Path -LiteralPath $manifestPath){
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 Add-Type -AssemblyName System.IO.Compression
+. (Join-Path $PSScriptRoot 'PostgresArchiveResolver.ps1')
 $installRoot=[IO.Path]::GetFullPath($Destination).TrimEnd('\')
 $project=[IO.Path]::GetFullPath($ProjectPath).TrimEnd('\')
 if($installRoot -eq $project -or $installRoot.StartsWith($project+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Use a separate deployment tools directory'}
@@ -50,6 +52,7 @@ function Extract-ClientFiles([string]$Archive,[string]$Target,[string]$Kind){
     $remote=$null
     if($Archive.StartsWith('https://')){
         if(-not ('Novotent.HttpArchiveStream' -as [type])){Add-Type -IgnoreWarnings -Path (Join-Path $PSScriptRoot 'HttpArchiveStream.cs')}
+        Write-Host 'Reading PostgreSQL archive index; temporary network failures are retried.'
         $remote=New-Object Novotent.HttpArchiveStream $Archive
         $zip=[IO.Compression.ZipArchive]::new($remote,[IO.Compression.ZipArchiveMode]::Read,$true)
     }else{$zip=[IO.Compression.ZipFile]::OpenRead($Archive)}
@@ -101,16 +104,27 @@ foreach($major in $majors){
     $archive=$PostgresArchive
     $source='local test archive'
     if(-not $archive){
-        $page=Invoke-WebRequest 'https://www.enterprisedb.com/download-postgresql-binaries' -UseBasicParsing -TimeoutSec 30
-        $pattern='https://get\.enterprisedb\.com/postgresql/postgresql-'+$major+'\.[0-9.]+-[0-9]+-windows-x64-binaries\.zip'
-        $urls=@([regex]::Matches($page.Content,$pattern) | ForEach-Object Value | Sort-Object -Unique)
-        if($urls.Count -ne 1){throw 'Cannot determine a unique official PostgreSQL client archive for this server major'}
-        $source=$urls[0]
-        $archive=$source
+        $bundled13=Join-Path $PSScriptRoot 'postgresql-13.23-client-windows-x64.zip'
+        if($major -eq 13 -and (Test-Path -LiteralPath $bundled13)){
+            $source=Get-PostgresArchiveUrl -Major $major
+            $archive=$bundled13
+        }elseif($major -eq 13){
+            # The current catalog no longer lists 13; its official versioned
+            # archive remains available. Use matching clients, not a newer major.
+            $source=Get-PostgresArchiveUrl -Major $major
+        }else{
+            $reasonCode='ARCHIVE_CATALOG_UNAVAILABLE'
+            $page=Invoke-WebRequest 'https://www.enterprisedb.com/download-postgresql-binaries' -UseBasicParsing -TimeoutSec 30
+            $reasonCode='ARCHIVE_VERSION_NOT_LISTED'
+            $source=Get-PostgresArchiveUrl -Major $major -CatalogHtml $page.Content
+        }
+        if(-not $archive){$archive=$source}
     }elseif(-not $SkipDatabaseProbe){throw 'Custom PostgreSQL archives are permitted only for explicit local testing'}
     $digest=$null
     if(-not $archive.StartsWith('https://')){$digest=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash}
+    $reasonCode='CLIENT_DOWNLOAD_OR_EXTRACTION_FAILED'
     Extract-ClientFiles $archive $clientDir 'pg'
+    $reasonCode='CLIENT_VERSION_CHECK_FAILED'
     foreach($binary in @('pg_dump','pg_restore','psql')){
         $version=& (Join-Path $clientDir ($binary+'.exe')) --version
         if($LASTEXITCODE -ne 0 -or $version -notmatch ('\b'+$major+'\.')){throw 'PostgreSQL client does not match database server major'}
@@ -123,6 +137,7 @@ $state=@{schema=1;gh=$gh;postgresClients=$clients;productionEnabled=$false;boots
 $state | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $installRoot 'tools.json') -Encoding UTF8
 Write-Host 'Tools prepared in a separate directory. Production deployment remains disabled.'
 $authorized=$false
+$reasonCode='GITHUB_LOGIN_FAILED'
 if(-not $SkipLogin){
     $phase='github-device-login'
     $check=New-Object System.Diagnostics.Process

@@ -18,10 +18,12 @@ class HttpArchiveTests(unittest.TestCase):
         with zipfile.ZipFile(stream,'w',zipfile.ZIP_STORED) as archive:
             archive.writestr('client.exe',b'synthetic-client-only')
             archive.writestr('unused-server.bin',b'x'*(8*1024*1024))
-        data=stream.getvalue();served=[]
+        data=stream.getvalue();served=[];heads=[]
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*args):pass
             def do_HEAD(self):
+                heads.append(True)
+                if len(heads)==1:self.send_error(503);return
                 self.send_response(200);self.send_header('Content-Length',str(len(data)));self.send_header('ETag','"synthetic-v1"');self.end_headers()
             def do_GET(self):
                 self.assert_etag=self.headers.get('If-Match')=='"synthetic-v1"'
@@ -51,5 +53,6 @@ try {
                     capture_output=True,text=True,timeout=45)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertEqual(output.read_bytes(),b'synthetic-client-only')
+                self.assertEqual(len(heads),2,'Transient archive-index failure should be retried')
                 self.assertLess(sum(served),len(data)//2,'Unused server payload should not be downloaded')
         finally:server.shutdown();server.server_close();thread.join(timeout=5)

@@ -15,6 +15,8 @@ What it does:
   the matching official EDB binary archive. The ZIP is read with HTTPS ranges:
   only command-line executables, DLLs and licenses are retrieved/extracted.
   No PostgreSQL server or database is installed.
+- PostgreSQL 13 uses the official archived 13.23 client. When that client is bundled
+  with the kit, its files are installed offline after package checksum validation.
 - Saves local tool paths outside the application. System PATH is not changed.
 
 This does not install or enable production deployment. It does not stop the

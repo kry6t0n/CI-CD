@@ -22,10 +22,16 @@ namespace Novotent {
             bool official = uri.Scheme == "https" && uri.Host == "get.enterprisedb.com" && uri.AbsolutePath.StartsWith("/postgresql/");
             bool test = allowLoopbackForTests && uri.Scheme == "http" && uri.IsLoopback;
             if ((!official && !test) || !String.IsNullOrEmpty(uri.UserInfo)) throw new ArgumentException("Expected official archive URL");
-            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(uri);
-            request.Method = "HEAD"; request.Timeout = 30000;
-            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse()) {
-                length = response.ContentLength; etag = response.Headers["ETag"];
+            for (int attempt = 0; ; attempt++) {
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(uri);
+                request.Method = "HEAD"; request.Timeout = 30000;
+                try {
+                    using (HttpWebResponse response = (HttpWebResponse)request.GetResponse()) {
+                        length = response.ContentLength; etag = response.Headers["ETag"];
+                    }
+                    break;
+                } catch { if (attempt >= 2) throw; }
+                finally { request.Abort(); }
             }
             if (length <= 0 || length > 1024L * 1024 * 1024) throw new IOException("Unexpected archive length");
         }

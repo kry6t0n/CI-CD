@@ -27,7 +27,7 @@ jobs:
         with:
           node-version: 24
       - name: Verify Windows release artifact integrity
-        run: python -m unittest -v test_novotent_release test_windows_db_probe test_novotent_agent test_http_archive
+        run: python -m unittest -v test_novotent_release test_windows_db_probe test_novotent_agent test_http_archive test_postgres_archive_resolver
       - name: Verify served version, same-origin API and switching
         run: node --test test_novotent_gateway.cjs
       - name: Test release, verified backups, rollback and notification outbox
