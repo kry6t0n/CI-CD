@@ -30,15 +30,15 @@ def package(gh_archive,output,postgres13_config=None):
             if '/' in name or '\\' in name or Path(name).name!=name:raise ValueError('Invalid client file name')
             if name.lower().endswith('.dll') or name in ('pg_dump.exe','pg_restore.exe','psql.exe'):
                 member='pgsql/bin/'+name
-            elif name in ('commandlinetools_3rd_party_licenses.txt','server_license.txt'):
+            elif name in ('commandlinetools_3rd_party_licenses.txt','server_license.txt','server_license.html'):
                 member='pgsql/'+name
             else:raise ValueError('Unexpected client payload')
             data=(Path(client['directory'])/name).read_bytes()
             if hashlib.sha256(data).hexdigest()!=digest.lower():raise ValueError('Downloaded client file was modified: '+name)
             payload[member]=data
         required={'pgsql/bin/'+name for name in ('pg_dump.exe','pg_restore.exe','psql.exe')}
-        required|={'pgsql/commandlinetools_3rd_party_licenses.txt','pgsql/server_license.txt'}
-        if not required.issubset(payload):raise ValueError('Incomplete client tools or licenses')
+        if not required.issubset(payload) or not {'pgsql/server_license.txt','pgsql/server_license.html'}.intersection(payload):
+            raise ValueError('Incomplete client tools or vendor license')
         buffer=BytesIO()
         with zipfile.ZipFile(buffer,'w',zipfile.ZIP_DEFLATED) as archive:
             for name,data in sorted(payload.items()):archive.writestr(name,data)

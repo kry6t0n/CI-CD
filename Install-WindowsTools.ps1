@@ -59,10 +59,11 @@ function Extract-ClientFiles([string]$Archive,[string]$Target,[string]$Kind){
     try{
         foreach($entry in $zip.Entries){
             $include=($Kind -eq 'gh' -and $entry.FullName -in @('bin/gh.exe','LICENSE')) -or
-                ($Kind -eq 'pg' -and ($entry.FullName -match '^pgsql/bin/(pg_dump|pg_restore|psql)\.exe$|^pgsql/bin/[^/]+\.dll$|^pgsql/(commandlinetools_3rd_party_licenses|server_license)\.txt$'))
+                ($Kind -eq 'pg' -and ($entry.FullName -match '^pgsql/bin/(pg_dump|pg_restore|psql)\.exe$|^pgsql/bin/[^/]+\.dll$|^pgsql/(commandlinetools_3rd_party_licenses|server_license)\.txt$|^pgsql/server_license\.html$|^pgsql/doc/postgresql/html/legalnotice\.html$'))
             if(-not $include){continue}
             if($Kind -eq 'pg'){Write-Host ('Preparing PostgreSQL client: '+$entry.Name)}
             $leaf=[IO.Path]::GetFileName($entry.FullName)
+            if($entry.FullName -eq 'pgsql/doc/postgresql/html/legalnotice.html'){$leaf='server_license.html'}
             $out=Join-Path $Target $leaf
             if((Test-Path -LiteralPath $out) -and ((Get-Item -LiteralPath $out).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Client file must not be a link'}
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$out,$true)
