@@ -12,8 +12,9 @@ What it does:
 - Reads only PostgreSQL versions and database sizes via the existing application
   Python and .env_global. Connections enforce read-only mode and short timeouts.
 - Locates an existing matching PostgreSQL client under Program Files, or downloads
-  the matching official EDB binary archive. Only command-line executables, DLLs
-  and licenses are extracted. No PostgreSQL server or database is installed.
+  the matching official EDB binary archive. The ZIP is read with HTTPS ranges:
+  only command-line executables, DLLs and licenses are retrieved/extracted.
+  No PostgreSQL server or database is installed.
 - Saves local tool paths outside the application. System PATH is not changed.
 
 This does not install or enable production deployment. It does not stop the

@@ -14,9 +14,20 @@ import zipfile
 from deploykit import Pilot
 from novotent_release import verify
 
+GH_BINARY='gh'
+
+
+def configure_tools(config):
+    global GH_BINARY
+    value=json.loads(Path(config).read_text(encoding='utf-8-sig'))
+    binary=Path(value['gh'])
+    if not binary.is_absolute() or not binary.is_file() or binary.name.lower() not in ('gh','gh.exe'):
+        raise ValueError('Invalid installed GitHub CLI path')
+    GH_BINARY=str(binary)
+
 
 def gh(*arguments):
-    return subprocess.check_output(['gh',*arguments],text=True,timeout=180)
+    return subprocess.check_output([GH_BINARY,*arguments],text=True,encoding='utf-8',timeout=180)
 
 
 def pull(repo,workflow,branch,root):
@@ -51,7 +62,9 @@ if __name__=='__main__':
     parser.add_argument('--root',type=Path,required=True)
     parser.add_argument('--workflow',default='release.yml')
     parser.add_argument('--branch',default='master')
+    parser.add_argument('--tools-config',type=Path)
     args=parser.parse_args()
+    if args.tools_config:configure_tools(args.tools_config)
     result=pull(args.repo,args.workflow,args.branch,args.root)
     print(json.dumps(result))
     if result['status'] not in ('success','no-approved-release'):raise SystemExit(1)

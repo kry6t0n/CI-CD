@@ -16,8 +16,20 @@ trap {
     Write-Host ('Setup stopped at '+$phase+'. Send installation-report.json; production was not enabled.')
     exit 1
 }
+$bootstrapCommit='local-test'
+$manifestPath=Join-Path $PSScriptRoot 'bootstrap-manifest.json'
+if(Test-Path -LiteralPath $manifestPath){
+    $manifest=Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if($manifest.commit -notmatch '^[0-9a-f]{40}$'){throw 'Invalid bootstrap revision'}
+    foreach($file in $manifest.files.PSObject.Properties){
+        if($file.Name -match '[\\/:]' -or $file.Name -in @('.','..')){throw 'Invalid bootstrap file name'}
+        if((Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $file.Name) -Algorithm SHA256).Hash -ne $file.Value){throw 'Bootstrap kit is incomplete or corrupted'}
+    }
+    $bootstrapCommit=$manifest.commit
+}elseif(-not $SkipDatabaseProbe){throw 'Copy and unpack the entire setup ZIP; bootstrap-manifest.json is missing'}
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+Add-Type -AssemblyName System.IO.Compression
 $installRoot=[IO.Path]::GetFullPath($Destination).TrimEnd('\')
 $project=[IO.Path]::GetFullPath($ProjectPath).TrimEnd('\')
 if($installRoot -eq $project -or $installRoot.StartsWith($project+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Use a separate deployment tools directory'}
@@ -35,19 +47,26 @@ if((Get-FileHash -LiteralPath $ghArchive -Algorithm SHA256).Hash -ne $expectedGh
 function Extract-ClientFiles([string]$Archive,[string]$Target,[string]$Kind){
     New-Item -ItemType Directory -Force -Path $Target | Out-Null
     if((Get-Item -LiteralPath $Target).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Client directory must not be a link'}
-    $zip=[IO.Compression.ZipFile]::OpenRead($Archive)
+    $remote=$null
+    if($Archive.StartsWith('https://')){
+        if(-not ('Novotent.HttpArchiveStream' -as [type])){Add-Type -IgnoreWarnings -Path (Join-Path $PSScriptRoot 'HttpArchiveStream.cs')}
+        $remote=New-Object Novotent.HttpArchiveStream $Archive
+        $zip=[IO.Compression.ZipArchive]::new($remote,[IO.Compression.ZipArchiveMode]::Read,$true)
+    }else{$zip=[IO.Compression.ZipFile]::OpenRead($Archive)}
     try{
         foreach($entry in $zip.Entries){
             $include=($Kind -eq 'gh' -and $entry.FullName -in @('bin/gh.exe','LICENSE')) -or
                 ($Kind -eq 'pg' -and ($entry.FullName -match '^pgsql/bin/(pg_dump|pg_restore|psql)\.exe$|^pgsql/bin/[^/]+\.dll$|^pgsql/(commandlinetools_3rd_party_licenses|server_license)\.txt$'))
             if(-not $include){continue}
+            if($Kind -eq 'pg'){Write-Host ('Preparing PostgreSQL client: '+$entry.Name)}
             $leaf=[IO.Path]::GetFileName($entry.FullName)
             $out=Join-Path $Target $leaf
             if((Test-Path -LiteralPath $out) -and ((Get-Item -LiteralPath $out).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Client file must not be a link'}
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$out,$true)
         }
-    }finally{$zip.Dispose()}
+    }finally{$zip.Dispose();if($remote){$remote.Dispose()}}
 }
+
 $ghDir=Join-Path $tools 'gh-2.107.0';Extract-ClientFiles $ghArchive $ghDir 'gh'
 $gh=Join-Path $ghDir 'gh.exe'
 $phase='github-cli-check'
@@ -87,19 +106,20 @@ foreach($major in $majors){
         $urls=@([regex]::Matches($page.Content,$pattern) | ForEach-Object Value | Sort-Object -Unique)
         if($urls.Count -ne 1){throw 'Cannot determine a unique official PostgreSQL client archive for this server major'}
         $source=$urls[0]
-        $archive=Join-Path $installRoot ('postgresql-'+$major+'-download.zip')
-        Invoke-WebRequest $source -OutFile $archive -UseBasicParsing -TimeoutSec 180
+        $archive=$source
     }elseif(-not $SkipDatabaseProbe){throw 'Custom PostgreSQL archives are permitted only for explicit local testing'}
-    $digest=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+    $digest=$null
+    if(-not $archive.StartsWith('https://')){$digest=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash}
     Extract-ClientFiles $archive $clientDir 'pg'
     foreach($binary in @('pg_dump','pg_restore','psql')){
         $version=& (Join-Path $clientDir ($binary+'.exe')) --version
         if($LASTEXITCODE -ne 0 -or $version -notmatch ('\b'+$major+'\.')){throw 'PostgreSQL client does not match database server major'}
         Write-Host $version
     }
-    $clients+=@{major=$major;directory=$clientDir;archiveSha256=$digest;source=$source}
+    $checksums=@{};Get-ChildItem -LiteralPath $clientDir -File | ForEach-Object {$checksums[$_.Name]=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}
+    $clients+=@{major=$major;directory=$clientDir;archiveSha256=$digest;source=$source;fileSha256=$checksums}
 }
-$state=@{schema=1;gh=$gh;postgresClients=$clients;productionEnabled=$false}
+$state=@{schema=1;gh=$gh;postgresClients=$clients;productionEnabled=$false;bootstrapCommit=$bootstrapCommit}
 $state | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $installRoot 'tools.json') -Encoding UTF8
 Write-Host 'Tools prepared in a separate directory. Production deployment remains disabled.'
 $authorized=$false
@@ -109,7 +129,9 @@ if(-not $SkipLogin){
     $check.StartInfo.FileName=$gh;$check.StartInfo.Arguments='auth status --hostname github.com'
     $check.StartInfo.UseShellExecute=$false;$check.StartInfo.CreateNoWindow=$true
     $check.StartInfo.RedirectStandardOutput=$true;$check.StartInfo.RedirectStandardError=$true
-    [void]$check.Start();[void]$check.StandardOutput.ReadToEnd();[void]$check.StandardError.ReadToEnd();$check.WaitForExit()
+    [void]$check.Start()
+    if(-not $check.WaitForExit(20000)){$check.Kill();$check.WaitForExit();throw 'GitHub authorization status check timed out'}
+    [void]$check.StandardOutput.ReadToEnd();[void]$check.StandardError.ReadToEnd()
     if($check.ExitCode -ne 0){
         Write-Host 'Complete the GitHub device login yourself in the browser. Do not send the code or a token to chat.'
         & $gh auth login --hostname github.com --git-protocol https --web
@@ -117,7 +139,13 @@ if(-not $SkipLogin){
     }
     $authorized=$true
 }
-$summary=@{schema=1;status='tools-prepared';ghAuthorized=$authorized;postgresClientMajors=@($clients | ForEach-Object major);productionEnabled=$false}
-if(Test-Path -LiteralPath $metadata){$summary.databaseMetadata=Get-Content -LiteralPath $metadata -Raw -Encoding UTF8 | ConvertFrom-Json}
+$summary=@{schema=1;status='tools-prepared';ghAuthorized=$authorized;postgresClientMajors=@($clients | ForEach-Object major);productionEnabled=$false;bootstrapCommit=$bootstrapCommit}
+$summary.freeDiskBytes=(Get-PSDrive -Name ([IO.Path]::GetPathRoot($installRoot).Substring(0,1))).Free
+if(Test-Path -LiteralPath $metadata){
+    $summary.databaseMetadata=Get-Content -LiteralPath $metadata -Raw -Encoding UTF8 | ConvertFrom-Json
+    $databaseBytes=($summary.databaseMetadata.databases | Where-Object readOnly -eq $true | Measure-Object -Property sizeBytes -Sum).Sum
+    $summary.conservativeBackupWorkspaceBytes=3*$databaseBytes+1GB
+    $summary.backupSpaceSufficient=$summary.freeDiskBytes -ge $summary.conservativeBackupWorkspaceBytes
+}
 $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'installation-report.json') -Encoding UTF8
 Write-Host 'Setup finished. database-metadata.json contains only database versions/sizes.'
