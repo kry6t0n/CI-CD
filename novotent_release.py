@@ -35,7 +35,7 @@ def build(repo, output):
         raise ValueError('Tracked source changes must be committed before packaging')
     if not (repo / 'build/index.html').is_file():
         raise ValueError('Run the checked production frontend build first')
-    build_info=json.loads((repo/'build/release.json').read_text())
+    build_info=json.loads((repo/'build/release.json').read_text(encoding='utf-8'))
     if build_info.get('commit') != commit or build_info.get('apiPrefix') != '/__backend':
         raise ValueError('Frontend was not built for this commit and gateway')
     tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=repo).decode().split('\0')

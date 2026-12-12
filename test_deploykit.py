@@ -68,7 +68,7 @@ class DeployTests(unittest.TestCase):
         with fixture(self.root, offline_notifications=True):
             pilot = Pilot(self.root);result = pilot.deploy(self.root / 'incoming/good')
             event = self.root / 'outbox' / (result['run'] + '.json')
-            self.assertFalse(json.loads(event.read_text())['delivered'])
+            self.assertFalse(json.loads(event.read_text(encoding='utf-8'))['delivered'])
             self.assertEqual(result['status'], 'success')
         with fixture(self.root) as state:
             Pilot(self.root).flush_notifications()

@@ -37,7 +37,7 @@ class PackagedNovotent(RealProject):
         instance=self.instances[release]
         previous=[]
         if self.pointer.exists():
-            current=json.loads(self.pointer.read_text())
+            current=json.loads(self.pointer.read_text(encoding='utf-8'))
             if current['build']!=str(instance['runtime']/'build'):previous=[current['build']]
         write_json(self.pointer,{'commit':self.manifest['commit'],'build':str(instance['runtime']/'build'),
                    'backendPort':int(instance['base'].rsplit(':',1)[1]),'previousBuilds':previous,'paused':self.paused})
