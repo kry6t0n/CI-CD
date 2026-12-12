@@ -28,7 +28,7 @@ socket.socket.connect = isolated_connect
 if kind == 'novotent':
     if any(os.environ.get(prefix + '_HOST') != '127.0.0.1' or
            os.environ.get(prefix + '_NAME') not in ('novotent_test','verify_backup') or
-           os.environ.get(prefix + '_PORT') != '55438' for prefix in ('DB_PRIMARY','DB_BACKUP')):
+           os.environ.get(prefix + '_PORT') != os.environ.get('DEPLOY_TEST_DB_PORT','55438') for prefix in ('DB_PRIMARY','DB_BACKUP')) or os.environ.get('DEPLOY_TEST_DB_PORT','55438') not in ('55438','65438'):
         raise SystemExit('Expected disposable PostgreSQL only')
     sys.path.insert(0, str(source / 'backend'))
     if os.environ['DB_PRIMARY_NAME']=='novotent_test':

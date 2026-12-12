@@ -47,6 +47,8 @@ def copy_source(source, target, packaged=False):
 class RealProject:
     def __init__(self, kind, sources):
         self.kind = kind;self.sources = sources
+        self.test_db_port=os.environ.get('DEPLOY_TEST_DB_PORT','55438')
+        if self.test_db_port not in ('55438','65438'):raise ValueError('Unsupported disposable database port')
         self.root = ROOT / '.local' / (kind + '-' + uuid4().hex)
         self.root.mkdir(parents=True)
         for name in ('data','shared','releases/old','incoming/new','runs','outbox','backups'):
@@ -75,6 +77,9 @@ class RealProject:
         else:
             source = self.sources / 'novotentxslx'
             copy_source(source / 'backend', self.runtime / 'backend')
+            if self.test_db_port != '55438':
+                fixture=self.runtime/'backend/tests/integration/test_api_postgres.py'
+                fixture.write_text(fixture.read_text(encoding='utf-8').replace("'55438'",repr(self.test_db_port)),encoding='utf-8')
         # Back up executable application files, not merely a pointer to a checkout.
         # Node dependencies are an immutable local cache, like the Python environment.
         for name in ('releases/old','incoming/new'):
@@ -124,9 +129,9 @@ class RealProject:
                        CALL_TIMEZONE='Europe/Moscow')
             if self.kind == 'novotent':
                 for prefix in ('DB_PRIMARY','DB_BACKUP'):
-                    env.update({prefix+'_HOST':'127.0.0.1',prefix+'_PORT':'55438',prefix+'_NAME':self.database_override,
+                    env.update({prefix+'_HOST':'127.0.0.1',prefix+'_PORT':self.test_db_port,prefix+'_NAME':self.database_override,
                                 prefix+'_USER':'novotent_test',prefix+'_PASSWORD':'test-only-password'})
-                env.update(NOVOTENT_TEST_DB_HOST='127.0.0.1',NOVOTENT_TEST_DB_PORT='55438',
+                env.update(NOVOTENT_TEST_DB_HOST='127.0.0.1',NOVOTENT_TEST_DB_PORT=self.test_db_port,DEPLOY_TEST_DB_PORT=self.test_db_port,
                            AUTH_SESSION_SECRET='integration-test-session-secret-32bytes',AUTH_REQUIRE_SIGNED_SESSIONS='true',
                            AUTH_PASSWORD_ADMIN='synthetic-test-password',SMTP_NOTIFIER_ENABLED='0',
                            HANGAR_CHAT_MAIL_MODE='dry_run',HANGAR_CHAT_ENABLED='1',HANGAR_CHAT_DB=str(data / 'chat.sqlite3'),

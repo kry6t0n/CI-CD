@@ -23,6 +23,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify Windows release artifact integrity
+        run: python -m unittest -v test_novotent_release
+      - name: Verify served version, same-origin API and switching
+        run: node --test test_novotent_gateway.cjs
       - name: Test release, verified backups, rollback and notification outbox
         run: python -m unittest -v test_deploykit
       - name: Test component selection and exact Git release comparisons

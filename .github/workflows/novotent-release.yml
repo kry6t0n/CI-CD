@@ -1,0 +1,76 @@
+name: Build verified Novotent release
+on:
+  workflow_call:
+    inputs:
+      toolkit-ref:
+        description: Immutable commit of the deployment toolkit
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Remove local environment files from isolated checkout
+        shell: pwsh
+        run: Get-ChildItem -LiteralPath . -File -Filter '.env*' | Where-Object Name -ne '.env.example' | Remove-Item
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r backend/requirements.txt
+      - name: Isolated backend tests
+        env:
+          PYTHONPATH: backend
+        run: python -m unittest discover -s backend/tests -p "test_*.py" -v
+  artifact:
+    needs: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: application
+      - name: Validate immutable toolkit revision
+        env:
+          TOOLKIT_REF: ${{ inputs.toolkit-ref }}
+        run: python -c "import os,re; assert re.fullmatch('[0-9a-f]{40}',os.environ['TOOLKIT_REF'])"
+      - uses: actions/checkout@v4
+        with:
+          repository: kry6t0n/CI-CD
+          ref: ${{ inputs.toolkit-ref }}
+          path: toolkit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: application/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Remove environment files from ephemeral CI checkout
+        run: python -c "from pathlib import Path; [p.unlink() for p in Path('application').glob('.env*') if p.is_file() and p.name!='.env.example']"
+      - name: Install application dependencies
+        working-directory: application
+        run: npm ci
+      - name: Frontend tests
+        working-directory: application
+        run: npm test -- --watchAll=false --runInBand
+      - name: Build and verify immutable artifact
+        run: python toolkit/novotent_release.py --repo application --build --output artifacts/novotent-${{ github.sha }}.zip
+      - name: Install isolated browser tooling
+        run: npm install --prefix browser-tools --ignore-scripts --no-audit --no-fund playwright
+      - name: Install test browser
+        run: browser-tools/node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify POiSK in actual compiled sales UI
+        env:
+          PLAYWRIGHT_MODULE: ${{ github.workspace }}/browser-tools/node_modules/playwright
+        run: node toolkit/check_novotent_browser.cjs application/build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: novotent-${{ github.sha }}
+          path: artifacts/*
+          retention-days: 14
+          if-no-files-found: error
