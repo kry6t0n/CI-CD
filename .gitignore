@@ -26,3 +26,4 @@ backups/
 reports-private/
 vm-readiness.json
 installation-report.json
+stage-report.json
