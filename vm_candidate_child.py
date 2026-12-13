@@ -66,14 +66,16 @@ def main():
     def no_mail(*args,**kwargs):raise OSError('Mail disabled in rehearsal')
     smtplib.SMTP=no_mail;smtplib.SMTP_SSL=no_mail
     import xlwings as xw
-    from owned_excel import record
+    from owned_excel import record,existing_excel_pids
     import inspect
     initialize=xw.App.__init__
     signature=inspect.signature(initialize)
     def tracked_excel(self,*args,**kwargs):
         creates_new=signature.bind(self,*args,**kwargs).arguments.get('impl') is None
+        existing=existing_excel_pids() if creates_new else set()
         initialize(self,*args,**kwargs)
         if not creates_new:return
+        if int(self.pid) in existing:raise ValueError('Refusing to use a pre-existing Excel process')
         try:record(work,int(self.pid))
         except Exception:
             self.quit()

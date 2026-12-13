@@ -1,10 +1,13 @@
 import os
 import unittest
-from owned_excel import api,identity,stop
+from owned_excel import api,identity,stop,existing_excel_pids
 
 
 @unittest.skipUnless(os.name=='nt','Windows handles only')
 class ExcelOwnershipTests(unittest.TestCase):
+    def test_existing_excel_enumeration_is_read_only(self):
+        self.assertIsInstance(existing_excel_pids(),set)
+
     def test_pid_reuse_and_non_excel_processes_are_never_terminated(self):
         dll=api();handle=dll.OpenProcess(0x1000,False,os.getpid())
         self.assertTrue(handle)

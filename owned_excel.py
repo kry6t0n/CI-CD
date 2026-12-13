@@ -10,6 +10,27 @@ class FileTime(ctypes.Structure):
     _fields_=[('low',wintypes.DWORD),('high',wintypes.DWORD)]
 
 
+def existing_excel_pids():
+    class Entry(ctypes.Structure):
+        _fields_=[('size',wintypes.DWORD),('usage',wintypes.DWORD),('pid',wintypes.DWORD),
+                  ('heap',ctypes.c_size_t),('module',wintypes.DWORD),('threads',wintypes.DWORD),
+                  ('parent',wintypes.DWORD),('priority',wintypes.LONG),('flags',wintypes.DWORD),('name',wintypes.WCHAR*260)]
+    dll=api()
+    dll.CreateToolhelp32Snapshot.argtypes=[wintypes.DWORD,wintypes.DWORD];dll.CreateToolhelp32Snapshot.restype=wintypes.HANDLE
+    for method in ('Process32FirstW','Process32NextW'):
+        fn=getattr(dll,method);fn.argtypes=[wintypes.HANDLE,ctypes.POINTER(Entry)];fn.restype=wintypes.BOOL
+    handle=dll.CreateToolhelp32Snapshot(2,0)
+    if handle==ctypes.c_void_p(-1).value:raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        entry=Entry();entry.size=ctypes.sizeof(entry);found=set()
+        available=dll.Process32FirstW(handle,ctypes.byref(entry))
+        while available:
+            if entry.name.lower()=='excel.exe':found.add(entry.pid)
+            available=dll.Process32NextW(handle,ctypes.byref(entry))
+        return found
+    finally:dll.CloseHandle(handle)
+
+
 def api():
     if os.name!='nt':raise ValueError('Windows process identity required')
     dll=ctypes.WinDLL('kernel32',use_last_error=True)
