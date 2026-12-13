@@ -83,7 +83,7 @@ def run(config,kit,progress):
         pw.unlink();started=True
         command(client/'pg_ctl.exe',['-D',data,'-l',work/'postgres.log','-o',f'-h 127.0.0.1 -p {pgport} -F','-w','start'],env)
         common=['-h','127.0.0.1','-p',pgport,'-U','rehearsal','--no-password']
-        command(client/'psql.exe',[*common,'-d','postgres','-v','ON_ERROR_STOP=1','-c','CREATE DATABASE rehearsal'],pg_env)
+        command(client/'psql.exe',['-X',*common,'-d','postgres','-v','ON_ERROR_STOP=1','-c','CREATE DATABASE rehearsal'],pg_env)
         command(client/'pg_restore.exe',[*common,'-d','rehearsal','--no-owner','--no-privileges','--exit-on-error',pgbackup/'postgres.dump'],pg_env)
         progress('copied-application-and-chats')
         previous_runtime=work/'previous';candidate_runtime=work/'candidate'
@@ -152,6 +152,7 @@ def run(config,kit,progress):
                 'sourceFilesModified':False,'previousCommit':previous['commit'],'candidateCommit':release['commit'],
                 'previousFrontendBuiltFromMatchingSource':True,'originalServedDevBundleCaptured':False,
                 'departmentListsChecked':7,'copiedChatChecked':True,'mailEnabled':False,'listeners':'loopback-only',
+                'excelCalculationChecked':False,
                 'productionCutoverEnabled':False,'workspace':str(work)}
         check_tree(state/'snapshot',manifest['files'])
         if digest(pgbackup/'postgres.dump')!=pgmeta['dumpSha256']:raise ValueError('Source backup changed')

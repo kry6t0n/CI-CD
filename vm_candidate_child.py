@@ -11,7 +11,8 @@ def allowed_connection(address,dbport):
 
 
 def validate_database(args,kwargs,dbport):
-    if args or kwargs.get('host')!='127.0.0.1' or int(kwargs.get('port',0))!=dbport or kwargs.get('dbname',kwargs.get('database'))!='rehearsal':
+    forbidden={'dsn','hostaddr','service','servicefile','passfile'}
+    if args or forbidden.intersection(kwargs) or kwargs.get('host')!='127.0.0.1' or int(kwargs.get('port',0))!=dbport or kwargs.get('dbname',kwargs.get('database'))!='rehearsal':
         raise OSError('Rehearsal blocks non-test databases')
 
 

@@ -22,6 +22,7 @@ class IsolationTests(unittest.TestCase):
         validate_database((),good,65439)
         for key,value in (('host','192.0.2.1'),('port',5432),('database','novotent_xslx')):
             with self.assertRaises(OSError):validate_database((),{**good,key:value},65439)
+        with self.assertRaises(OSError):validate_database((),{**good,'hostaddr':'192.0.2.1'},65439)
         with self.assertRaises(OSError):validate_database(('arbitrary-dsn',),{},65439)
 
 
