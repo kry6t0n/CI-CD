@@ -25,8 +25,8 @@ def port():
         if number not in (80,443,987,3000,5432):return number
 
 
-def call(number,path,data=None,token=None):
-    conn=http.client.HTTPConnection('127.0.0.1',number,timeout=20)
+def call(number,path,data=None,token=None,timeout=20):
+    conn=http.client.HTTPConnection('127.0.0.1',number,timeout=timeout)
     headers={'Content-Type':'application/json'}
     if token:headers['Authorization']='Bearer '+token
     try:
@@ -146,12 +146,23 @@ def run(config,kit,progress):
                 if call(frontport,'/__backend/api/department-versions',{'source':source},token)[0]!=200:raise ValueError('Department list check failed')
             if call(frontport,'/__backend/status-matrix',{},token)[0]!=200:raise ValueError('Status matrix check failed')
             if call(frontport,'/__backend/api/hangar-chat/rooms',token=token)[0]!=200:raise ValueError('Copied chat check failed')
-        progress('previous-ui-and-api');checks('previous')
-        progress('candidate-ui-and-api');switch('candidate');checks('candidate')
+            return token
+        def excel(token):
+            version='CI-rehearsal-'+uuid4().hex
+            status,body,_=call(frontport,'/__backend/update-norms-b',{'version_name':version,
+                'values':{'0':60,'1':24,'2':4,'21':'1,2','22':'3,7'}},token,timeout=180)
+            if status!=200 or not body.get('success') or not body.get('results'):raise ValueError('Copied native Excel calculation failed')
+            return version
+        progress('previous-ui-and-api');token=checks('previous')
+        progress('previous-native-excel');excel(token)
+        progress('candidate-ui-and-api');switch('candidate');token=checks('candidate')
+        progress('candidate-native-excel');calculated=excel(token)
         progress('candidate-failure-and-rollback');processes[1].terminate();processes[1].wait(timeout=15)
         # Health failure is the rollback trigger; the stable gateway stays alive.
         if call(frontport,'/__backend/auth/login',{'username':'admin','password':login})[0]<500:raise ValueError('Failure injection not detected')
-        switch('previous');checks('previous')
+        switch('previous');token=checks('previous')
+        status,body,_=call(frontport,'/__backend/get-norms-b/'+calculated,token=token)
+        if status!=200 or not body.get('success'):raise ValueError('Candidate calculation unreadable after rollback')
         with closing(sqlite3.connect(chat.as_uri()+'?mode=ro',uri=True)) as db:
             if db.execute('PRAGMA integrity_check').fetchone()!=('ok',):raise ValueError('Chat integrity after rollback')
         result={'status':'vm-candidate-and-rollback-verified','productionEnabled':False,'productionDatabaseAccessed':False,
@@ -159,7 +170,7 @@ def run(config,kit,progress):
                 'previousBuildIdentity':previous['commit'],'previousFrontendRebuiltFromSnapshot':not source_matches,
                 'previousFrontendBuiltFromMatchingSource':source_matches,'originalServedDevBundleCaptured':False,
                 'departmentListsChecked':7,'copiedChatChecked':True,'mailEnabled':False,'listeners':'loopback-only',
-                'excelCalculationChecked':False,
+                'excelCalculationChecked':True,'nativeExcelCalculationsChecked':2,'candidateCalculationReadableAfterRollback':True,
                 'productionCutoverEnabled':False,'workspace':str(work)}
         check_tree(state/'snapshot',manifest['files'])
         if digest(pgbackup/'postgres.dump')!=pgmeta['dumpSha256']:raise ValueError('Source backup changed')
@@ -171,7 +182,10 @@ def run(config,kit,progress):
                 try:process.wait(timeout=15)
                 except subprocess.TimeoutExpired:process.kill();process.wait(timeout=10)
         for log in logs:log.close()
-        if started:command(client/'pg_ctl.exe',['-D',data,'-m','fast','-w','stop'],env,timeout=60)
+        from owned_excel import cleanup
+        try:cleanup(work)
+        finally:
+            if started:command(client/'pg_ctl.exe',['-D',data,'-m','fast','-w','stop'],env,timeout=60)
     result.update(testProcessesStopped=True,testPostgresStopped=True)
     return result
 

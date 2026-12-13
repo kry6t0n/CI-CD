@@ -65,6 +65,20 @@ def main():
     import smtplib
     def no_mail(*args,**kwargs):raise OSError('Mail disabled in rehearsal')
     smtplib.SMTP=no_mail;smtplib.SMTP_SSL=no_mail
+    import xlwings as xw
+    from owned_excel import record
+    import inspect
+    initialize=xw.App.__init__
+    signature=inspect.signature(initialize)
+    def tracked_excel(self,*args,**kwargs):
+        creates_new=signature.bind(self,*args,**kwargs).arguments.get('impl') is None
+        initialize(self,*args,**kwargs)
+        if not creates_new:return
+        try:record(work,int(self.pid))
+        except Exception:
+            self.quit()
+            raise
+    xw.App.__init__=tracked_excel
     sys.path.insert(0,str(runtime/'backend'));os.chdir(runtime/'backend')
     import app
     @app.app.after_request
