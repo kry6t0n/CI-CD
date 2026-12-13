@@ -58,7 +58,7 @@ def run(config,kit,progress):
     if release.get('frontend')!='production-build':raise ValueError('Compiled release required')
     check_tree(staged/'application',release['files'])
     previous=json.loads((kit/'previous-frontend.json').read_text(encoding='utf-8'))
-    source_matches=True;previous_git_commit=previous['commit']
+    source_matches=True;previous_git_commit=previous['commit'] if previous.get('identityKind','git-commit')=='git-commit' else None
     for name,expected in previous['sourceFiles'].items():
         path=state/'snapshot/application'/name
         if not path.is_file():source_matches=False;continue

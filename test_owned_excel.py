@@ -18,4 +18,13 @@ class ExcelOwnershipTests(unittest.TestCase):
         with self.assertRaises(ValueError):stop(os.getpid(),created)
 
 
+@unittest.skipUnless(os.name=='nt' and os.environ.get('DEPLOYKIT_NATIVE_EXCEL_TEST')=='1','opt-in Excel instance only')
+class NativeExcelEnumerationTests(unittest.TestCase):
+    def test_new_excel_instance_is_visible_in_preexisting_process_enumeration(self):
+        import xlwings as xw
+        app=xw.App(visible=False,add_book=False)
+        try:self.assertIn(int(app.pid),existing_excel_pids())
+        finally:app.quit()
+
+
 if __name__=='__main__':unittest.main(verbosity=2)
