@@ -12,7 +12,7 @@ from backup_application_state import backup,inventory,stable_copy
 class ApplicationStateTests(unittest.TestCase):
     def test_live_wal_chat_settings_attachments_and_code_are_restored_privately(self):
         with tempfile.TemporaryDirectory() as folder:
-            project=Path(folder)/'application';root=Path(folder)/'backups';root.mkdir()
+            base=Path(folder).resolve();project=base/'application';root=base/'backups';root.mkdir()
             for name in ('backend','scripts','.calc-audit','tzv5_files'):(project/name).mkdir(parents=True)
             (project/'backend/app.py').write_text('# synthetic application')
             (project/'package.json').write_text('{}')
@@ -40,7 +40,7 @@ class ApplicationStateTests(unittest.TestCase):
 
     def test_backup_inside_application_is_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
-            root=Path(folder);nested=root/'backup';nested.mkdir()
+            root=Path(folder).resolve();nested=root/'backup';nested.mkdir()
             with self.assertRaises(ValueError):backup(root,nested)
 
     def test_changed_file_is_rejected(self):

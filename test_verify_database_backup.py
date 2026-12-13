@@ -16,7 +16,7 @@ class SafeFailureTests(unittest.TestCase):
     def test_native_server_is_copied_from_unicode_package_and_cache_tampering_is_rejected(self):
         import hashlib
         with tempfile.TemporaryDirectory() as folder:
-            root=Path(folder);base=root/'package-\u0410\u0434\u043c\u0438\u043d';base.mkdir()
+            root=Path(folder).resolve();base=root/'package-\u0410\u0434\u043c\u0438\u043d';base.mkdir()
             files={'bin/initdb.exe':b'init-test','bin/postgres.exe':b'postgres-test','.native-pg-test-only':b'test'}
             for name,data in files.items():
                 path=base/'postgresql-13-test'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data)
