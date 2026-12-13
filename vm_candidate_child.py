@@ -15,6 +15,23 @@ def validate_database(args,kwargs,dbport):
         raise OSError('Rehearsal blocks non-test databases')
 
 
+def internal_socketpair(original_connect,family=None,type=socket.SOCK_STREAM,proto=0):
+    # Windows asyncio/xlwings needs a self-pipe implemented with local sockets.
+    # Connect only to a listener created here, never an arbitrary loopback port.
+    if family not in (None,socket.AF_INET) or type!=socket.SOCK_STREAM:raise OSError('Unsupported internal socket pair')
+    listener=socket.socket(socket.AF_INET,type,proto);client=None
+    try:
+        listener.bind(('127.0.0.1',0));listener.listen(1)
+        client=socket.socket(socket.AF_INET,type,proto)
+        original_connect(client,listener.getsockname())
+        accepted,_=listener.accept()
+        return accepted,client
+    except Exception:
+        if client:client.close()
+        raise
+    finally:listener.close()
+
+
 def main():
     cfg=json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
     runtime=Path(cfg['runtime']).resolve();work=Path(cfg['workspace']).resolve()
@@ -37,6 +54,7 @@ def main():
         if not allowed_connection(address,dbport):raise OSError('Rehearsal blocks external networking')
         return connect_ex(sock,address)
     socket.socket.connect=guarded;socket.socket.connect_ex=guarded_ex
+    socket.socketpair=lambda family=None,type=socket.SOCK_STREAM,proto=0:internal_socketpair(connect,family,type,proto)
     import psycopg2
     original=psycopg2.connect
     def database(*args,**kwargs):

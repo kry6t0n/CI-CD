@@ -1,8 +1,17 @@
 import unittest
-from vm_candidate_child import allowed_connection,validate_database
+import socket
+from unittest.mock import patch
+from vm_candidate_child import allowed_connection,validate_database,internal_socketpair
 
 
 class IsolationTests(unittest.TestCase):
+    def test_windows_asyncio_self_pipe_works_without_opening_arbitrary_connections(self):
+        connect=socket.socket.connect
+        with patch.object(socket.socket,'connect',side_effect=OSError('guarded')):
+            left,right=internal_socketpair(connect)
+            try:right.sendall(b'x');self.assertEqual(left.recv(1),b'x')
+            finally:left.close();right.close()
+
     def test_socket_connections_require_the_exact_loopback_database_port(self):
         self.assertTrue(allowed_connection(('127.0.0.1',65439),65439))
         for address in (('example.com',65439),('192.0.2.1',65439),('127.0.0.1',5432),('localhost',65439)):

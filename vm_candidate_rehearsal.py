@@ -20,7 +20,9 @@ from verify_database_backup import command,environment,NativeCommandError
 
 
 def port():
-    with socket.socket() as s:s.bind(('127.0.0.1',0));return s.getsockname()[1]
+    while True:
+        with socket.socket() as s:s.bind(('127.0.0.1',0));number=s.getsockname()[1]
+        if number not in (80,443,987,3000,5432):return number
 
 
 def call(number,path,data=None,token=None):
@@ -29,7 +31,7 @@ def call(number,path,data=None,token=None):
     if token:headers['Authorization']='Bearer '+token
     try:
         conn.request('POST' if data is not None else 'GET',path,json.dumps(data) if data is not None else None,headers)
-        response=conn.getresponse();body=response.read();status=response.status;headers=dict(response.getheaders())
+        response=conn.getresponse();body=response.read();status=response.status;headers={k.lower():v for k,v in response.getheaders()}
         try:body=json.loads(body)
         except ValueError:pass
         return status,body,headers
@@ -129,7 +131,7 @@ def run(config,kit,progress):
             time.sleep(.2)
         def checks(label):
             status,body,headers=call(frontport,'/__backend/auth/login',{'username':'admin','password':login})
-            if status!=200 or headers.get('X-Rehearsal-Instance')!=label:raise ValueError('Wrong backend after switch')
+            if status!=200 or headers.get('x-rehearsal-instance')!=label:raise ValueError('Wrong backend after switch')
             token=body['user']['access_token']
             expected=previous['commit'] if label=='previous' else release['commit']
             if call(frontport,'/__release')[1]['commit']!=expected:raise ValueError('Wrong compiled UI after switch')
