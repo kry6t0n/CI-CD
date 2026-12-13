@@ -33,6 +33,8 @@ fs.mkdirSync('build');fs.writeFileSync('build/index.html','synthetic compiled fi
     def test_copied_cache_no_secrets_no_stale_build_cache_and_no_network(self):
         with tempfile.TemporaryDirectory() as folder:
             source,work,runtime=self.fixture(Path(folder).resolve())
+            lock=json.loads((source/'package-lock.json').read_text())
+            (source/'package-lock.json').write_text(json.dumps(lock,indent=4)+'\n')
             with patch.dict(os.environ,DB_PRIMARY_PASSWORD='synthetic-must-not-leak'):
                 identity=rebuild(runtime,source,work,Path(__file__).resolve().parent,lambda phase:None)
             self.assertEqual(len(identity),40)

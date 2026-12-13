@@ -11,6 +11,8 @@ from verify_database_backup import environment
 
 
 def dependency_inventory(folder):
+    if os.name=='nt' and not str(folder).startswith('\\\\?\\'):
+        folder=Path('\\\\?\\'+str(folder))
     found={};pending=[folder]
     while pending:
         parent=pending.pop()
@@ -28,11 +30,13 @@ def rebuild(runtime,source,work,kit,progress):
     runtime=real(runtime);source=real(source);work=real(work)
     if not runtime.is_relative_to(work) or not (work/'.vm-rehearsal-only').is_file():raise ValueError('Unmarked build directory')
     if any(runtime.glob('.env*')):raise ValueError('Dotenv forbidden in snapshot build')
-    if digest(source/'package-lock.json')!=digest(runtime/'package-lock.json'):
+    source_lock=json.loads((source/'package-lock.json').read_text(encoding='utf-8-sig'))
+    snapshot_lock=json.loads((runtime/'package-lock.json').read_text(encoding='utf-8-sig'))
+    if source_lock!=snapshot_lock:
         raise ValueError('Installed dependency lock does not match snapshot; working installation was not changed')
     deps=real(source/'node_modules')
     if not (deps/'react-scripts/scripts/build.js').is_file():raise ValueError('Installed CRA dependency cache is missing')
-    expected=json.loads((runtime/'package-lock.json').read_text(encoding='utf-8'))['packages']['node_modules/react-scripts']['version']
+    expected=snapshot_lock['packages']['node_modules/react-scripts']['version']
     actual=json.loads((deps/'react-scripts/package.json').read_text(encoding='utf-8'))['version']
     if actual!=expected:raise ValueError('Installed CRA version does not match snapshot lock')
     progress('previous-frontend-copy-dependencies')
@@ -41,7 +45,9 @@ def rebuild(runtime,source,work,kit,progress):
         raise ValueError('Insufficient space for separate dependency copy')
     target=runtime/'node_modules'
     if target.exists():raise ValueError('Snapshot dependency target must be new')
-    shutil.copytree(deps,target,symlinks=True,ignore=lambda parent,names:[n for n in names if n in ('.cache','.git','__pycache__')])
+    copy_source='\\\\?\\'+str(deps) if os.name=='nt' else deps
+    copy_target='\\\\?\\'+str(target) if os.name=='nt' else target
+    shutil.copytree(copy_source,copy_target,symlinks=True,ignore=lambda parent,names:[n for n in names if n in ('.cache','.git','__pycache__')])
     if dependency_inventory(deps)!=inventory:raise ValueError('Installed dependencies changed while copying')
     copied=dependency_inventory(target)
     if {n:size for n,(size,_) in copied.items()}!={n:size for n,(size,_) in inventory.items()}:
