@@ -45,6 +45,17 @@ def check_tree(root,files):
         if not path.is_relative_to(root) or digest(path)!=expected:raise ValueError('Snapshot integrity mismatch')
 
 
+def complete_state_snapshot(config,progress):
+    state=real(config['stateBackup'])
+    if not state.is_relative_to(real(config['root'])):raise ValueError('State backup must stay under deployment root')
+    manifest=json.loads((state/'private-manifest.json').read_text(encoding='utf-8'))
+    if manifest.get('sourceBackupSchema')==2:return config,None
+    from backup_application_state import backup
+    progress('refresh-complete-source-backup')
+    result=backup(config['dependencySource'],config['root'],progress)
+    return {**config,'stateBackup':result['backupDirectory']},result
+
+
 def run(config,kit,progress):
     root=real(config['root']);kit=real(kit)
     pgbackup=real(config['databaseBackup']);state=real(config['stateBackup'])
@@ -204,6 +215,8 @@ def main():
                 report['productionProcessInspection']=json.loads(result.stdout.decode('utf-8-sig'))
             except Exception as error:report['productionProcessInspection']={'status':'unavailable','errorType':type(error).__name__}
         def progress(phase):report.update(phase=phase);print('Checking: '+phase,flush=True)
+        cfg,refreshed=complete_state_snapshot(cfg,progress)
+        if refreshed:report['refreshedStateBackup']=refreshed
         report.update(run(cfg,kit,progress),phase='completed')
     except NativeCommandError as error:report.update(errorType=type(error).__name__,tool=error.tool,exitCode=error.code,reason=error.reason)
     except Exception as error:

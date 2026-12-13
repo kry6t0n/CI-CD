@@ -13,7 +13,10 @@ class ApplicationStateTests(unittest.TestCase):
     def test_live_wal_chat_settings_attachments_and_code_are_restored_privately(self):
         with tempfile.TemporaryDirectory() as folder:
             base=Path(folder).resolve();project=base/'application';root=base/'backups';root.mkdir()
-            for name in ('backend','scripts','.calc-audit','tzv5_files'):(project/name).mkdir(parents=True)
+            for name in ('backend','scripts','.calc-audit','tzv5_files','src/data','src/storage','public/data'):(project/name).mkdir(parents=True)
+            (project/'src/data/stroitel.js').write_text('export default [1];')
+            (project/'src/storage/source.js').write_text('export default 2;')
+            (project/'public/data/static.json').write_text('{"synthetic":true}')
             (project/'backend/app.py').write_text('# synthetic application')
             (project/'package.json').write_text('{}')
             (project/'.env').write_text('AUTH_SESSION_SECRET=synthetic-settings-secret\n')
@@ -29,7 +32,10 @@ class ApplicationStateTests(unittest.TestCase):
                 self.assertEqual(report['chatDatabasesVerified'],1)
                 self.assertEqual(report['attachmentFilesVerified'],2)
                 self.assertFalse(report['coordinatedWithPostgresSnapshot'])
+                self.assertEqual(report['sourceBackupSchema'],2)
                 restored=Path(report['backupDirectory'])/'restore-rehearsal'
+                for name in ('src/data/stroitel.js','src/storage/source.js','public/data/static.json'):
+                    self.assertEqual((restored/'application'/name).read_bytes(),(project/name).read_bytes())
                 with closing(sqlite3.connect(restored/'chats/.calc-audit/dev-chats.sqlite3')) as db:
                     self.assertEqual(db.execute('SELECT body FROM messages').fetchone(),('synthetic-chat-message',))
                 self.assertEqual((restored/'settings/.env').read_bytes(),(project/'.env').read_bytes())

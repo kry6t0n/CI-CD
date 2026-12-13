@@ -1,10 +1,35 @@
 import unittest
 import socket
+import json
+from pathlib import Path
+import tempfile
 from unittest.mock import patch
 from vm_candidate_child import allowed_connection,validate_database,internal_socketpair
+from vm_candidate_rehearsal import complete_state_snapshot
 
 
 class IsolationTests(unittest.TestCase):
+    def test_incomplete_backup_is_preserved_and_replaced_by_a_fresh_snapshot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder).resolve();old=root/'old';old.mkdir()
+            original='{"schema":1,"files":{}}';(old/'private-manifest.json').write_text(original)
+            cfg={'root':str(root),'stateBackup':str(old),'dependencySource':'synthetic-source'}
+            with patch('backup_application_state.backup',return_value={'backupDirectory':str(root/'fresh')}) as create:
+                updated,result=complete_state_snapshot(cfg,lambda phase:None)
+            self.assertEqual(updated['stateBackup'],str(root/'fresh'))
+            self.assertEqual(cfg['stateBackup'],str(old))
+            self.assertEqual((old/'private-manifest.json').read_text(),original)
+            create.assert_called_once()
+
+    def test_complete_source_backup_does_not_trigger_another_copy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder).resolve();state=root/'state';state.mkdir()
+            (state/'private-manifest.json').write_text(json.dumps({'sourceBackupSchema':2,'files':{}}))
+            cfg={'root':str(root),'stateBackup':str(state)}
+            with patch('backup_application_state.backup') as create:
+                _,result=complete_state_snapshot(cfg,lambda phase:None)
+            self.assertIsNone(result);create.assert_not_called()
+
     def test_windows_asyncio_self_pipe_works_without_opening_arbitrary_connections(self):
         connect=socket.socket.connect
         with patch.object(socket.socket,'connect',side_effect=OSError('guarded')):

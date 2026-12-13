@@ -75,8 +75,10 @@ def backup(project,root,progress=lambda phase:None):
     progress('state-inventory')
     if not (project/'backend/app.py').is_file() or not (project/'package.json').is_file():raise ValueError('Unexpected application directory')
     if not all((project/name).is_file() for name in ('.env','.env_global')):raise ValueError('Expected both VM environment files')
-    exclude=('.git','.venv','node_modules','__pycache__','temp','temp_kp','logs','backups','data','storage','tzv5_files')
-    trees={name:inventory(project/name,exclude) for name in ('backend','src','public','scripts','deploy','build')}
+    common=('.git','.venv','node_modules','__pycache__')
+    excludes={name:common+(('temp','temp_kp','logs','backups','data','storage','tzv5_files') if name=='backend' else ())
+              for name in ('backend','src','public','scripts','deploy','build')}
+    trees={name:inventory(project/name,excluded) for name,excluded in excludes.items()}
     attachments=inventory(project/'tzv5_files',application=False)
     configs=[p for p in project.glob('.env*') if p.is_file()]
     secret=project/'.calc-audit/windows-session-secret'
@@ -98,8 +100,10 @@ def backup(project,root,progress=lambda phase:None):
     progress('application-files')
     for name,tree in trees.items():
         for relative in tree:stable_copy(project/name/relative,payload/'application'/name/relative)
-        if inventory(project/name,exclude)!=tree:raise ValueError('Application tree changed during backup')
-    for name in ('package.json','package-lock.json','START-VM-PROD-DATA.cmd','requirements.txt'):
+        if inventory(project/name,excludes[name])!=tree:raise ValueError('Application tree changed during backup')
+    for name in ('package.json','package-lock.json','START-VM-PROD-DATA.cmd','requirements.txt','jsconfig.json',
+                 'tsconfig.json','.babelrc','.babelrc.json','.babelrc.js','babel.config.js','config-overrides.js',
+                 '.eslintrc','.eslintrc.json','.eslintrc.js','.browserslistrc'):
         if (project/name).is_file():stable_copy(project/name,payload/'application'/name)
     progress('private-configuration')
     for source in configs:stable_copy(source,payload/'settings'/source.relative_to(project))
@@ -109,7 +113,7 @@ def backup(project,root,progress=lambda phase:None):
     progress('sqlite-online-snapshot')
     for source in chat_paths:sqlite_copy(source,payload/'chats'/source.relative_to(project))
     files={p.relative_to(payload).as_posix():digest(p) for p in payload.rglob('*') if p.is_file()}
-    (work/'private-manifest.json').write_text(json.dumps({'schema':1,'files':files},indent=2),encoding='utf-8')
+    (work/'private-manifest.json').write_text(json.dumps({'schema':1,'sourceBackupSchema':2,'files':files},indent=2),encoding='utf-8')
     progress('restore-into-new-private-folder')
     restored=work/'restore-rehearsal';restored.mkdir()
     for name,expected in files.items():
@@ -120,6 +124,7 @@ def backup(project,root,progress=lambda phase:None):
         with closing(sqlite3.connect(target.as_uri()+'?mode=ro',uri=True)) as db:
             if db.execute('PRAGMA integrity_check').fetchone()!=('ok',):raise ValueError('Restored chat integrity failed')
     return {'status':'application-state-backed-up-and-restored','productionEnabled':False,'databaseModified':False,
+            'sourceBackupSchema':2,
             'sourceFilesModified':False,'fileCount':len(files),'chatDatabasesVerified':len(chat_paths),
             'settingsFilesVerified':len(configs),'attachmentFilesVerified':len(attachments),
             'persistedSessionKeyIncluded':secret.exists(),'chatStoreAbsent':not bool(chat_paths),
