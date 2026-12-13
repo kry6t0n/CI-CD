@@ -19,7 +19,11 @@ is changed.
 
 The gateway first serves the previous build and backend, then the candidate.
 Checks cover signed login, seven department list operations, the state matrix,
-and copied chats. The candidate process is deliberately stopped. Its failed
+copied chats and two native Excel calculations on the restored database. The
+candidate's saved calculation must remain readable after rollback. Only Excel
+instances created by rehearsal App constructors are tracked; pre-existing Excel
+PIDs are rejected, and cleanup requires both the recorded creation time and the
+Excel executable name to match. The candidate process is deliberately stopped. Its failed
 health response triggers a return to the previous pointer, followed by the same
 UI/API checks. Created application, gateway and PostgreSQL processes are stopped
 in cleanup. Original snapshot hashes are checked again after the exercise.
@@ -37,7 +41,9 @@ development-server cache. Pair-specific tests do not prove rollback across
 arbitrary future database migrations.
 
 Only `vm-rehearsal-report.json` should leave the host. The workspace contains
-copied business data and temporary test credentials and stays private. PostgreSQL
+copied business data and temporary test credentials and stays private. The report
+also contains a read-only ownership inspection of the working web/API processes
+for a subsequent deployment; that inspection changes no process. PostgreSQL
 and application snapshots are still separate online captures; this exercise does
 not authorize or enable production switching or replace the final coordinated
 backup/write-pause requirement.
