@@ -28,9 +28,12 @@ def package(project,root,database_backup,state_backup,staged,source_repo,previou
     with zipfile.ZipFile(previous_artifact) as archive:
         for name in old['files']:
             if name.startswith('build/'):files['previous-build/'+name[6:]]=archive.read(name)
-    with zipfile.ZipFile(postgres_kit) as archive:
-        pg=json.loads(archive.read('backup-kit-manifest.json'))
-    serverfiles={n[len('postgresql-13-test/'):]:h for n,h in pg['files'].items() if n.startswith('postgresql-13-test/')}
+    if Path(postgres_kit).suffix.lower()=='.json':
+        serverfiles=json.loads(Path(postgres_kit).read_text(encoding='utf-8'))['serverFiles']
+    else:
+        with zipfile.ZipFile(postgres_kit) as archive:
+            pg=json.loads(archive.read('backup-kit-manifest.json'))
+        serverfiles={n[len('postgresql-13-test/'):]:h for n,h in pg['files'].items() if n.startswith('postgresql-13-test/')}
     files['vm-rehearsal-config.json']=json.dumps({'root':str(root),'databaseBackup':str(database_backup),
         'stateBackup':str(state_backup),'stagedRelease':str(staged),'serverFiles':serverfiles,'dependencySource':str(project)},indent=2).encode()
     files['TEST-CANDIDATE.cmd']=(f'@echo off\r\n"{project}\\.venv\\Scripts\\python.exe" "%~dp0vm_candidate_rehearsal.py" --config "%~dp0vm-rehearsal-config.json"\r\npause\r\n').encode('utf-8')
