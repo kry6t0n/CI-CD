@@ -13,7 +13,8 @@ def package(project,root,database_backup,state_backup,staged,source_repo,previou
     toolkit=Path(__file__).resolve().parent
     commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=toolkit,text=True).strip()
     names=('vm_candidate_rehearsal.py','vm_candidate_child.py','backup_application_state.py',
-           'verify_database_backup.py','probe_native_init.py','novotent_gateway.cjs')
+           'verify_database_backup.py','probe_native_init.py','novotent_gateway.cjs',
+           'rebuild_snapshot_frontend.py','build_network_guard.cjs')
     files={name:subprocess.check_output(['git','show',commit+':'+name],cwd=toolkit) for name in names}
     old=verify(previous_artifact);oldcommit=old['commit'];source_repo=Path(source_repo)
     tracked=subprocess.check_output(['git','ls-tree','-r','-z','--name-only',oldcommit,'--','src','public','package.json','package-lock.json'],cwd=source_repo).decode('utf-8').strip('\0').split('\0')
@@ -31,7 +32,7 @@ def package(project,root,database_backup,state_backup,staged,source_repo,previou
         pg=json.loads(archive.read('backup-kit-manifest.json'))
     serverfiles={n[len('postgresql-13-test/'):]:h for n,h in pg['files'].items() if n.startswith('postgresql-13-test/')}
     files['vm-rehearsal-config.json']=json.dumps({'root':str(root),'databaseBackup':str(database_backup),
-        'stateBackup':str(state_backup),'stagedRelease':str(staged),'serverFiles':serverfiles},indent=2).encode()
+        'stateBackup':str(state_backup),'stagedRelease':str(staged),'serverFiles':serverfiles,'dependencySource':str(project)},indent=2).encode()
     files['TEST-CANDIDATE.cmd']=(f'@echo off\r\n"{project}\\.venv\\Scripts\\python.exe" "%~dp0vm_candidate_rehearsal.py" --config "%~dp0vm-rehearsal-config.json"\r\npause\r\n').encode('utf-8')
     files['READ-ME.txt']=('Запустите TEST-CANDIDATE.cmd. Верните только vm-rehearsal-report.json. '
         'Рабочие базы не открываются: используется дамп и копии из ранее проверенных резервных папок. '

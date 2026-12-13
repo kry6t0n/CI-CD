@@ -58,12 +58,13 @@ def run(config,kit,progress):
     if release.get('frontend')!='production-build':raise ValueError('Compiled release required')
     check_tree(staged/'application',release['files'])
     previous=json.loads((kit/'previous-frontend.json').read_text(encoding='utf-8'))
+    source_matches=True;previous_git_commit=previous['commit']
     for name,expected in previous['sourceFiles'].items():
         path=state/'snapshot/application'/name
-        if not path.is_file():raise ValueError('Previous frontend source does not match VM snapshot')
+        if not path.is_file():source_matches=False;continue
         content=path.read_bytes()
         if expected['normalizeLf']:content=content.replace(b'\r\n',b'\n')
-        if hashlib.sha256(content).hexdigest()!=expected['sha256']:raise ValueError('Previous frontend source does not match VM snapshot')
+        if hashlib.sha256(content).hexdigest()!=expected['sha256']:source_matches=False
     servers=[p for p in (root/'tools').glob('native-postgresql-13-*') if (p/'.native-pg-test-only').is_file()]
     if len(servers)!=1:raise ValueError('Expected one verified native PostgreSQL installation')
     server=real(servers[0]);client=server/'bin'
@@ -78,6 +79,15 @@ def run(config,kit,progress):
     pg_env={**env,'PGPASSWORD':password};pgport=port();data=work/'database';pw=work/'password.tmp';pw.write_text(password,encoding='ascii')
     processes=[];logs=[];started=False;result=None
     try:
+        progress('copied-application-sources')
+        previous_runtime=work/'previous';candidate_runtime=work/'candidate'
+        shutil.copytree(state/'snapshot/application',previous_runtime)
+        shutil.copytree(staged/'application',candidate_runtime)
+        if source_matches:shutil.copytree(kit/'previous-build',previous_runtime/'build',dirs_exist_ok=True)
+        else:
+            from rebuild_snapshot_frontend import rebuild
+            previous['commit']=rebuild(previous_runtime,config['dependencySource'],work,kit,progress)
+            previous_git_commit=None
         progress('fresh-test-postgres')
         command(client/'initdb.exe',['-D',data,'-U','rehearsal','-A','scram-sha-256','--pwfile',pw,'--locale=C','--encoding=UTF8'],env)
         pw.unlink();started=True
@@ -86,10 +96,6 @@ def run(config,kit,progress):
         command(client/'psql.exe',['-X',*common,'-d','postgres','-v','ON_ERROR_STOP=1','-c','CREATE DATABASE rehearsal'],pg_env)
         command(client/'pg_restore.exe',[*common,'-d','rehearsal','--no-owner','--no-privileges','--exit-on-error',pgbackup/'postgres.dump'],pg_env)
         progress('copied-application-and-chats')
-        previous_runtime=work/'previous';candidate_runtime=work/'candidate'
-        shutil.copytree(state/'snapshot/application',previous_runtime)
-        shutil.copytree(staged/'application',candidate_runtime)
-        shutil.copytree(kit/'previous-build',previous_runtime/'build',dirs_exist_ok=True)
         chats=list((state/'snapshot/chats').rglob('*.sqlite3'))
         preferred=[p for p in chats if p.name=='dev-chats.sqlite3']
         if len(preferred or chats)!=1:raise ValueError('Expected one active copied chat database')
@@ -149,8 +155,9 @@ def run(config,kit,progress):
         with closing(sqlite3.connect(chat.as_uri()+'?mode=ro',uri=True)) as db:
             if db.execute('PRAGMA integrity_check').fetchone()!=('ok',):raise ValueError('Chat integrity after rollback')
         result={'status':'vm-candidate-and-rollback-verified','productionEnabled':False,'productionDatabaseAccessed':False,
-                'sourceFilesModified':False,'previousCommit':previous['commit'],'candidateCommit':release['commit'],
-                'previousFrontendBuiltFromMatchingSource':True,'originalServedDevBundleCaptured':False,
+                'sourceFilesModified':False,'previousCommit':previous_git_commit,'candidateCommit':release['commit'],
+                'previousBuildIdentity':previous['commit'],'previousFrontendRebuiltFromSnapshot':not source_matches,
+                'previousFrontendBuiltFromMatchingSource':source_matches,'originalServedDevBundleCaptured':False,
                 'departmentListsChecked':7,'copiedChatChecked':True,'mailEnabled':False,'listeners':'loopback-only',
                 'excelCalculationChecked':False,
                 'productionCutoverEnabled':False,'workspace':str(work)}

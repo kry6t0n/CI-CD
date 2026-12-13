@@ -24,11 +24,17 @@ health response triggers a return to the previous pointer, followed by the same
 UI/API checks. Created application, gateway and PostgreSQL processes are stopped
 in cleanup. Original snapshot hashes are checked again after the exercise.
 
-The previous frontend is a clean saved build whose source hashes must match
-the VM snapshot (with text CRLF/LF normalization). This proves a repeatable
-previous build, not preservation of the old running development-server cache.
-The kit fails before startup if those source hashes do not match. Pair-specific
-tests do not prove rollback across arbitrary future database migrations.
+The previous frontend uses a saved build if its source hashes match the snapshot
+(with text CRLF/LF normalization). Otherwise it is rebuilt from the actual copied
+snapshot sources. The installed dependency cache is copied into the private
+runtime only if its package lock matches; stale build caches and links are rejected.
+No npm installation or network access is used. The Node build process and its
+children preload a guard denying TCP, TLS, UDP and DNS connections. Production
+dotenv settings are not copied or inherited. Rebuilt sources receive a labelled
+source-hash identity; they are not falsely attributed to a known Git commit.
+This proves a repeatable previous build, not preservation of the old running
+development-server cache. Pair-specific tests do not prove rollback across
+arbitrary future database migrations.
 
 Only `vm-rehearsal-report.json` should leave the host. The workspace contains
 copied business data and temporary test credentials and stays private. PostgreSQL
