@@ -1,0 +1,42 @@
+"""Opt-in real Windows PostgreSQL 13 roundtrip on synthetic data only."""
+import json
+import os
+from pathlib import Path
+import socket
+import tempfile
+import unittest
+
+from verify_database_backup import command,environment,verify_backup
+
+
+@unittest.skipUnless(os.environ.get('BACKUP_NATIVE_TEST_SERVER'), 'opt-in native fixture required')
+class NativeBackupTests(unittest.TestCase):
+    def test_snapshot_restore_rows_columns_indexes_and_constraints(self):
+        server=Path(os.environ['BACKUP_NATIVE_TEST_SERVER']).resolve()
+        client=server/'bin';env=environment()
+        with tempfile.TemporaryDirectory(prefix='backup-synthetic-') as folder:
+            root=Path(folder);data=root/'source';started=False
+            with socket.socket() as probe:probe.bind(('127.0.0.1',0));port=probe.getsockname()[1]
+            try:
+                command(server/'bin/initdb.exe',['-D',data,'-U','synthetic','-A','trust','--locale=C','--encoding=UTF8'],env)
+                started=True
+                command(server/'bin/pg_ctl.exe',['-D',data,'-l',root/'source.log','-o',f'-h 127.0.0.1 -p {port} -F','-w','start'],env)
+                common=['-h','127.0.0.1','-p',port,'-U','synthetic','--no-password']
+                command(client/'psql.exe',[*common,'-d','postgres','-v','ON_ERROR_STOP=1','-c','CREATE DATABASE novotent_xslx'],env)
+                command(client/'psql.exe',[*common,'-d','novotent_xslx','-v','ON_ERROR_STOP=1','-c',
+                    "CREATE TABLE example(id serial PRIMARY KEY,note text NOT NULL, value numeric CHECK(value>0)); "
+                    "INSERT INTO example(note,value) VALUES ('synthetic-one',1.5),('synthetic-two',2); CREATE INDEX note_idx ON example(note);"],env)
+                (root/'.env_global').write_text(f'DB_PRIMARY_HOST=127.0.0.1\nDB_PRIMARY_PORT={port}\nDB_PRIMARY_NAME=novotent_xslx\nDB_PRIMARY_USER=synthetic\nDB_PRIMARY_PASSWORD=synthetic-only\n',encoding='utf-8')
+                result=verify_backup(root,root,server,client)
+                self.assertEqual(result['status'],'backup-restored-and-verified')
+                self.assertEqual(result['tablesVerified'],1)
+                self.assertFalse(result['databaseModified'])
+                self.assertTrue((Path(result['backupDirectory'])/'postgres.dump').is_file())
+                serialized=json.dumps(result)
+                self.assertNotIn('synthetic-only',serialized)
+                self.assertNotIn('synthetic-one',serialized)
+            finally:
+                if started:command(server/'bin/pg_ctl.exe',['-D',data,'-m','fast','-w','stop'],env)
+
+
+if __name__=='__main__':unittest.main(verbosity=2)
