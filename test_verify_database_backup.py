@@ -5,8 +5,23 @@ from pathlib import Path
 import socket
 import tempfile
 import unittest
+from unittest.mock import patch
+import subprocess
 
-from verify_database_backup import command,environment,verify_backup
+from verify_database_backup import command,environment,verify_backup,NativeCommandError,failure_reason
+
+
+class SafeFailureTests(unittest.TestCase):
+    def test_native_error_exports_category_and_code_without_raw_credentials(self):
+        result=subprocess.CompletedProcess([],1,b'',b'password authentication failed for user secret-user secret-password')
+        with patch('verify_database_backup.subprocess.run',return_value=result):
+            with self.assertRaises(NativeCommandError) as caught:command('pg_dump.exe',[],{})
+        self.assertEqual(caught.exception.reason,'authentication-failed')
+        self.assertEqual(caught.exception.code,1)
+        self.assertNotIn('secret',str(caught.exception))
+
+    def test_missing_windows_runtime_exit_code(self):
+        self.assertEqual(failure_reason(b'',3221225781),'missing-runtime-or-dll')
 
 
 @unittest.skipUnless(os.environ.get('BACKUP_NATIVE_TEST_SERVER'), 'opt-in native fixture required')

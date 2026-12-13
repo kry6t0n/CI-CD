@@ -17,6 +17,28 @@ import subprocess
 from uuid import uuid4
 
 
+class NativeCommandError(RuntimeError):
+    def __init__(self,tool,code,reason):
+        super().__init__('Native tool failed')
+        self.tool=tool;self.code=code;self.reason=reason
+
+
+def failure_reason(output,code):
+    text=output.decode('ascii',errors='ignore').lower()
+    for needle,reason in (
+        ('password authentication failed','authentication-failed'),
+        ('permission denied','permission-denied'),('access is denied','permission-denied'),
+        ('server version mismatch','server-version-mismatch'),
+        ('connection refused','connection-refused'),('no pg_hba.conf entry','access-policy'),
+        ('could not load library','missing-library'),('could not open extension control file','missing-extension'),
+        ('no space left','disk-full'),('could not bind','port-unavailable'),
+        ('could not create directory','directory-creation-failed')):
+        if needle in text:return reason
+    if code & 0xffffffff==0xc0000135:return 'missing-runtime-or-dll'
+    if code & 0xffffffff==0xc000007b:return 'invalid-binary-or-dll'
+    return 'native-command-failed'
+
+
 def command(binary, args, env, timeout=300):
     # A Windows background postgres process can inherit a captured pipe and keep
     # communicate() waiting after pg_ctl exits. Lifecycle output is never needed.
@@ -24,7 +46,8 @@ def command(binary, args, env, timeout=300):
     result=subprocess.run([str(binary),*map(str,args)],env=env,
                           stdout=subprocess.DEVNULL if lifecycle else subprocess.PIPE,
                           stderr=subprocess.DEVNULL if lifecycle else subprocess.PIPE,timeout=timeout)
-    if result.returncode:raise RuntimeError('PostgreSQL command failed: '+Path(binary).stem)
+    if result.returncode:raise NativeCommandError(Path(binary).stem,result.returncode,
+                                                failure_reason((result.stdout or b'')+(result.stderr or b''),result.returncode))
     return result.stdout or b''
 
 
@@ -64,7 +87,7 @@ def fingerprint(connection):
     return {'tables':tables,'structure':structures}
 
 
-def verify_backup(project,root,server,client,connect=None,run=command):
+def verify_backup(project,root,server,client,connect=None,run=command,progress=lambda phase:None):
     from dotenv import dotenv_values
     import psycopg2
     connect=connect or psycopg2.connect
@@ -80,12 +103,15 @@ def verify_backup(project,root,server,client,connect=None,run=command):
                  [('host','HOST'),('dbname','NAME'),('user','USER'),('password','PASSWORD')]}
     credentials['port']=int(cfg.get('DB_PRIMARY_PORT') or 5432)
     env=environment();env.update(PGCLIENTENCODING='UTF8',LC_ALL='C',LANG='C',PGCONNECT_TIMEOUT='5')
+    progress('client-versions')
     for tool in ('pg_dump','pg_restore','psql'):
         version=run(client/(tool+'.exe'),['--version'],env).decode('utf-8')
         if ' 13.' not in version:raise ValueError('PostgreSQL 13 clients required')
+    progress('test-server-versions')
     for tool in ('initdb','pg_ctl','postgres'):
         version=run(server/'bin'/(tool+'.exe'),['--version'],env).decode('utf-8')
         if ' 13.' not in version:raise ValueError('PostgreSQL 13 test server required')
+    progress('source-readonly-snapshot')
     with closing(connect(**credentials,connect_timeout=5,
                          options='-c default_transaction_read_only=on -c statement_timeout=120000 -c lock_timeout=5000 -c timezone=Europe/Moscow')) as source:
         source.set_session(isolation_level='REPEATABLE READ',readonly=True)
@@ -97,6 +123,7 @@ def verify_backup(project,root,server,client,connect=None,run=command):
             cur.execute('SELECT pg_export_snapshot()');snapshot=cur.fetchone()[0]
         workspace=root/('backup-check-'+uuid4().hex);workspace.mkdir()
         # Backups include business records: restrict access before any data is written.
+        progress('private-backup-directory')
         identity=run('whoami.exe',['/user','/fo','csv','/nh'],env).decode('ascii',errors='replace')
         match=re.search(r'S-1-\d+(?:-\d+)+',identity)
         if not match:raise ValueError('Unable to identify Windows backup owner')
@@ -104,7 +131,9 @@ def verify_backup(project,root,server,client,connect=None,run=command):
         archive=workspace/'postgres.dump'
         dumpenv={**env,'PGPASSWORD':credentials['password'],'PGOPTIONS':'-c default_transaction_read_only=on -c lock_timeout=5000'}
         common=['-h',credentials['host'],'-p',credentials['port'],'-U',credentials['user'],'--no-password']
+        progress('source-pg-dump')
         run(client/'pg_dump.exe',[*common,'-d',credentials['dbname'],'-Fc','--snapshot',snapshot,'--file',archive],dumpenv)
+        progress('source-content-hashes')
         expected=fingerprint(source)
     data=workspace/'restore-cluster';started=False
     password=secrets.token_urlsafe(32);password_file=workspace/'restore-password.tmp'
@@ -112,14 +141,19 @@ def verify_backup(project,root,server,client,connect=None,run=command):
     localenv={**env,'PGPASSWORD':password}
     with socket.socket() as probe:probe.bind(('127.0.0.1',0));port=probe.getsockname()[1]
     try:
+        progress('test-cluster-init')
         run(server/'bin/initdb.exe',['-D',data,'-U','backup_verifier','-A','scram-sha-256','--pwfile',password_file,'--locale=C','--encoding=UTF8'],env)
         password_file.unlink()
         (data/'pg_hba.conf').write_text('host all all 127.0.0.1/32 scram-sha-256\n',encoding='ascii')
         started=True
+        progress('test-cluster-start')
         run(server/'bin/pg_ctl.exe',['-D',data,'-l',workspace/'restore-server.log','-o',f'-h 127.0.0.1 -p {port} -F','-w','start'],env)
         local=['-h','127.0.0.1','-p',port,'-U','backup_verifier','--no-password']
+        progress('test-database-create')
         run(client/'psql.exe',[*local,'-d','postgres','-v','ON_ERROR_STOP=1','-c','CREATE DATABASE backup_verify'],localenv)
+        progress('test-pg-restore')
         run(client/'pg_restore.exe',[*local,'-d','backup_verify','--no-owner','--no-privileges','--exit-on-error',archive],localenv)
+        progress('restored-content-comparison')
         with closing(connect(host='127.0.0.1',port=port,user='backup_verifier',password=password,dbname='backup_verify',connect_timeout=5,
                              options='-c default_transaction_read_only=on -c timezone=Europe/Moscow')) as restored:
             restored.set_session(isolation_level='REPEATABLE READ',readonly=True)
@@ -132,14 +166,21 @@ def verify_backup(project,root,server,client,connect=None,run=command):
                 'backupDirectory':str(workspace)}
     finally:
         password_file.unlink(missing_ok=True)
-        if started:run(server/'bin/pg_ctl.exe',['-D',data,'-m','fast','-w','stop'],env,timeout=60)
+        if started:
+            # Keep the original failing phase; cleanup must not hide its error.
+            import sys
+            active_error=sys.exc_info()[1]
+            try:run(server/'bin/pg_ctl.exe',['-D',data,'-m','fast','-w','stop'],env,timeout=60)
+            except Exception:
+                if not active_error:progress('test-cluster-stop');raise
+                active_error.cleanupFailed=True
     (workspace/'verification.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
     return result
 
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--config',type=Path,required=True);args=parser.parse_args()
-    report={'status':'backup-verification-failed','productionEnabled':False,'databaseModified':False}
+    report={'status':'backup-verification-failed','productionEnabled':False,'databaseModified':False,'phase':'kit-integrity'}
     try:
         manifest=json.loads(args.config.with_name('backup-kit-manifest.json').read_text(encoding='utf-8'))
         base=args.config.parent.resolve()
@@ -150,7 +191,11 @@ def main():
         config=json.loads(args.config.read_text(encoding='utf-8'))
         config['server']=str(base/'postgresql-13-test')
         config['client']=str(base/'postgresql-13-test/bin')
-        report=verify_backup(**config)
+        result=verify_backup(**config,progress=lambda phase:report.update(phase=phase))
+        report.update(result,phase='completed')
+    except NativeCommandError as error:
+        report.update(errorType=type(error).__name__,tool=error.tool,exitCode=error.code,reason=error.reason)
+        if getattr(error,'cleanupFailed',False):report['cleanupFailed']=True
     except Exception as error:report['errorType']=type(error).__name__
     args.config.with_name('backup-report.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
     print(report['status']+'. Send backup-report.json only; do not send the database dump.')
