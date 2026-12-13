@@ -29,7 +29,7 @@ jobs:
       - name: Install dotenv parser for synthetic state backup tests
         run: python -m pip install python-dotenv==1.0.1
       - name: Verify Windows release artifact integrity
-        run: python -m unittest -v test_novotent_release test_windows_db_probe test_novotent_agent test_http_archive test_postgres_archive_resolver test_stage_novotent_release test_db_connection_probe test_verify_database_backup test_backup_application_state test_vm_candidate_rehearsal test_rebuild_snapshot_frontend test_owned_excel
+        run: python -m unittest -v test_novotent_release test_windows_db_probe test_novotent_agent test_http_archive test_postgres_archive_resolver test_stage_novotent_release test_db_connection_probe test_verify_database_backup test_backup_application_state test_vm_candidate_rehearsal test_rebuild_snapshot_frontend test_owned_excel test_production_bootstrap
       - name: Verify served version, same-origin API and switching
         run: node --test test_novotent_gateway.cjs
       - name: Test release, verified backups, rollback and notification outbox
