@@ -11,7 +11,7 @@ def summarize(text):
     lines=text.splitlines();result=[]
     for line in lines:
         value=line.strip()
-        if not re.search(r'error|failed to compile|cannot find|can.t resolve|module not found',value,re.I):continue
+        if not re.search(r'error|failed to compile|cannot find|can.t resolve|module not found|\bLine \d+:\d+:|no-undef|not defined|\bERR_[A-Z_]+|\bE(?:NOENT|ACCES|NOSPC)\b',value,re.I):continue
         if re.match(r'^(?:>|\d+\s*\|)',value):continue
         if re.search(r'password|secret|api.?key|authorization|bearer|cookie|credential',value,re.I):
             value='[credential-related diagnostic withheld]'
