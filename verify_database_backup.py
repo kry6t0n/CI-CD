@@ -46,14 +46,50 @@ def command(binary, args, env, timeout=300):
     result=subprocess.run([str(binary),*map(str,args)],env=env,
                           stdout=subprocess.DEVNULL if lifecycle else subprocess.PIPE,
                           stderr=subprocess.DEVNULL if lifecycle else subprocess.PIPE,timeout=timeout)
-    if result.returncode:raise NativeCommandError(Path(binary).stem,result.returncode,
-                                                failure_reason((result.stdout or b'')+(result.stderr or b''),result.returncode))
+    if result.returncode:
+        raw=(result.stdout or b'')+(result.stderr or b'')
+        error=NativeCommandError(Path(binary).stem,result.returncode,failure_reason(raw,result.returncode))
+        if Path(binary).stem.lower()=='initdb':
+            from probe_native_init import safe_output
+            error.diagnostic=safe_output(raw,[Path(binary).parent.parent,*[env.get(k,'') for k in ('TEMP','TMP','USERPROFILE')]])
+        raise error
     return result.stdout or b''
 
 
 def environment():
     return {k:v for k,v in os.environ.items() if k.upper() in
             ('PATH','SYSTEMROOT','WINDIR','TEMP','TMP','APPDATA','LOCALAPPDATA','USERPROFILE')}
+
+
+def prepare_native_server(base,root,manifest):
+    """PostgreSQL 13 bootstrap cannot use a non-ASCII installation path on Windows."""
+    base=Path(base).resolve();root=Path(root).absolute()
+    if not str(root).isascii():raise ValueError('Native test deployment root must have an ASCII path')
+    if not root.is_dir() or root.resolve()!=root:raise ValueError('Expected real deployment root')
+    files={name[len('postgresql-13-test/'):]:digest for name,digest in manifest['files'].items()
+           if name.startswith('postgresql-13-test/')}
+    if not {'bin/initdb.exe','bin/postgres.exe','.native-pg-test-only'}.issubset(files):raise ValueError('Incomplete server manifest')
+    tools=root/'tools';tools.mkdir(exist_ok=True)
+    if tools.resolve()!=tools or tools.is_symlink():raise ValueError('Expected real tools directory')
+    revision=hashlib.sha256(json.dumps(files,sort_keys=True).encode()).hexdigest()[:16]
+    target=tools/('native-postgresql-13-'+revision)
+    if target.exists():
+        if target.resolve()!=target:raise ValueError('Unexpected linked server installation')
+        for name,digest in files.items():
+            path=(target/name).resolve()
+            if not path.is_relative_to(target) or hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
+                raise ValueError('Cached native server was modified')
+        return target
+    temporary=tools/('.native-install-'+uuid4().hex);temporary.mkdir()
+    for name,digest in files.items():
+        source=(base/'postgresql-13-test'/name).resolve();dest=(temporary/name).resolve()
+        if not source.is_relative_to(base/'postgresql-13-test') or not dest.is_relative_to(temporary):
+            raise ValueError('Unsafe native server filename')
+        data=source.read_bytes()
+        if hashlib.sha256(data).hexdigest()!=digest:raise ValueError('Native server integrity failure')
+        dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(data)
+    temporary.rename(target)
+    return target
 
 
 def fingerprint(connection):
@@ -181,6 +217,9 @@ def verify_backup(project,root,server,client,connect=None,run=command,progress=l
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--config',type=Path,required=True);args=parser.parse_args()
     report={'status':'backup-verification-failed','productionEnabled':False,'databaseModified':False,'phase':'kit-integrity'}
+    def progress(phase):
+        report['phase']=phase
+        print('Checking: '+phase,flush=True)
     try:
         manifest=json.loads(args.config.with_name('backup-kit-manifest.json').read_text(encoding='utf-8'))
         base=args.config.parent.resolve()
@@ -189,12 +228,15 @@ def main():
             if not target.is_relative_to(base) or hashlib.sha256(target.read_bytes()).hexdigest()!=digest:
                 raise ValueError('Backup kit integrity failure')
         config=json.loads(args.config.read_text(encoding='utf-8'))
-        config['server']=str(base/'postgresql-13-test')
-        config['client']=str(base/'postgresql-13-test/bin')
-        result=verify_backup(**config,progress=lambda phase:report.update(phase=phase))
+        report['phase']='native-server-ascii-path'
+        server=prepare_native_server(base,config['root'],manifest)
+        config['server']=str(server)
+        config['client']=str(server/'bin')
+        result=verify_backup(**config,progress=progress)
         report.update(result,phase='completed')
     except NativeCommandError as error:
         report.update(errorType=type(error).__name__,tool=error.tool,exitCode=error.code,reason=error.reason)
+        if getattr(error,'diagnostic',None):report['diagnostic']=error.diagnostic
         if getattr(error,'cleanupFailed',False):report['cleanupFailed']=True
     except Exception as error:report['errorType']=type(error).__name__
     args.config.with_name('backup-report.json').write_text(json.dumps(report,indent=2),encoding='utf-8')

@@ -27,6 +27,11 @@ requires an application-wide write pause and a consistent backup of all stores.
 The portable server is packaged locally from the official PostgreSQL 13 Windows
 distribution; binaries, generated host configuration, and backups are excluded
 from the public repository. A manifest checks packaged file hashes before use.
+Before initialization the verified binaries are copied into a versioned ASCII
+path under the deployment root's `tools` directory. PostgreSQL 13 bootstrap was
+observed to fail with an invalid UTF-8 byte sequence when its installation path
+contained Cyrillic characters. Cached binaries are rehashed before reuse; a
+modified cache is rejected. This copy does not install a PostgreSQL service.
 
 For a synthetic native integration test, set `BACKUP_NATIVE_TEST_SERVER` to a
 prepared, marked portable server folder and run:

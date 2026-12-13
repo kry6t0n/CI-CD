@@ -11,7 +11,8 @@ def package(server,project,root,output,license_file):
     base=Path(__file__).resolve().parent;server=Path(server).resolve()
     if not (server/'.native-pg-test-only').is_file():raise ValueError('Unmarked fixture')
     commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=base,text=True).strip()
-    files={'verify_database_backup.py':subprocess.check_output(['git','show',commit+':verify_database_backup.py'],cwd=base)}
+    files={name:subprocess.check_output(['git','show',commit+':'+name],cwd=base)
+           for name in ('verify_database_backup.py','probe_native_init.py')}
     for path in server.rglob('*'):
         if not path.is_file():continue
         relative=path.relative_to(server).as_posix()
