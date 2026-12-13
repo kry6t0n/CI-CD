@@ -16,7 +16,7 @@ def package(project,root,database_backup,state_backup,staged,source_repo,previou
            'verify_database_backup.py','probe_native_init.py','novotent_gateway.cjs')
     files={name:subprocess.check_output(['git','show',commit+':'+name],cwd=toolkit) for name in names}
     old=verify(previous_artifact);oldcommit=old['commit'];source_repo=Path(source_repo)
-    tracked=subprocess.check_output(['git','ls-tree','-r','--name-only',oldcommit,'--','src','public','package.json','package-lock.json'],cwd=source_repo,text=True).splitlines()
+    tracked=subprocess.check_output(['git','ls-tree','-r','-z','--name-only',oldcommit,'--','src','public','package.json','package-lock.json'],cwd=source_repo).decode('utf-8').strip('\0').split('\0')
     sources={}
     for name in tracked:
         content=subprocess.check_output(['git','show',oldcommit+':'+name],cwd=source_repo)
