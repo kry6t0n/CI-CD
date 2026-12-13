@@ -183,6 +183,12 @@ def main():
         kit=args.config.parent.resolve();manifest=json.loads((kit/'rehearsal-kit-manifest.json').read_text(encoding='utf-8'))
         check_tree(kit,manifest['files'])
         cfg=json.loads(args.config.read_text(encoding='utf-8'))
+        if os.name=='nt' and (kit/'inspect_production_processes.ps1').is_file():
+            try:
+                result=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(kit/'inspect_production_processes.ps1'),
+                                       '-ProjectPath',cfg['dependencySource']],capture_output=True,timeout=30)
+                report['productionProcessInspection']=json.loads(result.stdout.decode('utf-8-sig'))
+            except Exception as error:report['productionProcessInspection']={'status':'unavailable','errorType':type(error).__name__}
         def progress(phase):report.update(phase=phase);print('Checking: '+phase,flush=True)
         report.update(run(cfg,kit,progress),phase='completed')
     except NativeCommandError as error:report.update(errorType=type(error).__name__,tool=error.tool,exitCode=error.code,reason=error.reason)

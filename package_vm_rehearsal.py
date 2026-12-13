@@ -14,7 +14,7 @@ def package(project,root,database_backup,state_backup,staged,source_repo,previou
     commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=toolkit,text=True).strip()
     names=('vm_candidate_rehearsal.py','vm_candidate_child.py','backup_application_state.py',
            'verify_database_backup.py','probe_native_init.py','novotent_gateway.cjs',
-           'rebuild_snapshot_frontend.py','build_network_guard.cjs')
+           'rebuild_snapshot_frontend.py','build_network_guard.cjs','inspect_production_processes.ps1')
     files={name:subprocess.check_output(['git','show',commit+':'+name],cwd=toolkit) for name in names}
     old=verify(previous_artifact);oldcommit=old['commit'];source_repo=Path(source_repo)
     tracked=subprocess.check_output(['git','ls-tree','-r','-z','--name-only',oldcommit,'--','src','public','package.json','package-lock.json'],cwd=source_repo).decode('utf-8').strip('\0').split('\0')

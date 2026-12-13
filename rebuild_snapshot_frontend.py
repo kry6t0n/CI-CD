@@ -45,9 +45,15 @@ def rebuild(runtime,source,work,kit,progress):
         raise ValueError('Insufficient space for separate dependency copy')
     target=runtime/'node_modules'
     if target.exists():raise ValueError('Snapshot dependency target must be new')
-    copy_source='\\\\?\\'+str(deps) if os.name=='nt' else deps
-    copy_target='\\\\?\\'+str(target) if os.name=='nt' else target
-    shutil.copytree(copy_source,copy_target,symlinks=True,ignore=lambda parent,names:[n for n in names if n in ('.cache','.git','__pycache__')])
+    if os.name=='nt':
+        # No /MIR or move flags: only create a separate dependency copy.
+        with (work/'dependency-copy.log').open('wb') as log:
+            copied=subprocess.run(['robocopy.exe',str(deps),str(target),'/E','/MT:16','/R:1','/W:1','/XJ','/SL',
+                                   '/XD','.cache','.git','__pycache__','/NFL','/NDL','/NJH','/NJS','/NP'],
+                                  stdout=log,stderr=log,timeout=900,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        if copied.returncode>=8:raise ValueError('Separate dependency copy failed; see private copy log')
+    else:
+        shutil.copytree(deps,target,symlinks=True,ignore=lambda parent,names:[n for n in names if n in ('.cache','.git','__pycache__')])
     if dependency_inventory(deps)!=inventory:raise ValueError('Installed dependencies changed while copying')
     copied=dependency_inventory(target)
     if {n:size for n,(size,_) in copied.items()}!={n:size for n,(size,_) in inventory.items()}:
