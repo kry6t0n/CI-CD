@@ -30,6 +30,14 @@ def repair(kit):
         shutil.copyfile(kit/name,current)
         data=current.read_bytes();baseline['supervisor']['files'][name]={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'text':redact(data.decode('utf-8'))}
         save(baseline_path,baseline)
+        mail_target=ops/'operations_mail.py'
+        if (kit/'operations_mail.py').exists():
+            expected=baseline['supervisor']['files']['operations_mail.py']['sha256']
+            if hashlib.sha256(mail_target.read_bytes()).hexdigest()!=expected:raise ValueError('Mail module manually changed; patch blocked')
+            shutil.copyfile(mail_target,ops/('mail-before-'+uuid4().hex+'.bak'))
+            shutil.copyfile(kit/'operations_mail.py',mail_target)
+            data=mail_target.read_bytes();baseline['supervisor']['files']['operations_mail.py']={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'text':redact(data.decode('utf-8'))}
+            save(baseline_path,baseline)
         (ops/'excel-diagnostic-report.json').unlink(missing_ok=True)
         save(ops/'diagnostic-request.json',{'requested':True})
         subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(kit/'repair_operations_task.ps1'),'-OperationsDir',str(ops)],check=True,capture_output=True,timeout=30)
@@ -40,14 +48,20 @@ def repair(kit):
               'passwordConfigured':bool(values.get('SMTP_PASSWORD')),'fromConfigured':bool(values.get('SMTP_FROM') or values.get('SMTP_USER')),
               'port':port,'ssl':use_ssl,'starttls':use_tls}
         report['smtp']=smtp
+        if use_ssl and values.get('SMTP_HOST') and (kit/'export_verified_smtp_chain.ps1').exists():
+            try:
+                chain=subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(kit/'export_verified_smtp_chain.ps1'),'-HostName',values['SMTP_HOST'],'-Port',str(port),'-OutputPath',str(ops/'smtp-verified-ca.pem')],capture_output=True,text=True,encoding='utf-8',timeout=90,check=True)
+                smtp['windowsTrust']=json.loads(chain.stdout)
+            except Exception as error:smtp['windowsTrust']={'errorType':type(error).__name__}
+        ca=str(ops/'smtp-verified-ca.pem') if (ops/'smtp-verified-ca.pem').exists() else None
         try:
             if not values.get('SMTP_HOST'):raise ValueError('SMTP_HOST missing')
             socket.getaddrinfo(values['SMTP_HOST'],port);smtp['dnsResolved']=True
             if not (use_ssl or use_tls):raise ValueError('TLS required')
             cls=smtplib.SMTP_SSL if use_ssl else smtplib.SMTP
-            with cls(values['SMTP_HOST'],port,timeout=15,**({'context':ssl.create_default_context()} if use_ssl else {})) as client:
+            with cls(values['SMTP_HOST'],port,timeout=15,**({'context':ssl.create_default_context(cafile=ca)} if use_ssl else {})) as client:
                 smtp['connected']=True
-                if not use_ssl:client.starttls(context=ssl.create_default_context())
+                if not use_ssl:client.starttls(context=ssl.create_default_context(cafile=ca))
                 smtp['tlsEstablished']=True
                 if values.get('SMTP_USER'):client.login(values['SMTP_USER'],values.get('SMTP_PASSWORD',''))
                 smtp['loginSucceeded']=True

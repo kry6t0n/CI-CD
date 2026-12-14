@@ -65,6 +65,7 @@ class Outbox:
 
     def flush(self,project,recipient,limit=10):
         config=settings(project);result={'sent':0,'pending':0,'failed':0}
+        if (self.folder/'smtp-verified-ca.pem').exists():config['DEPLOY_ALERTS_CA_FILE']=str(self.folder/'smtp-verified-ca.pem')
         with self.db() as db:
             rows=db.execute('SELECT id,kind,body,created,attempts FROM events WHERE sent IS NULL AND next<=? ORDER BY created LIMIT ?',(time.time(),limit)).fetchall()
         for identifier,kind,body,created,attempts in rows:
@@ -93,7 +94,7 @@ def deliver(config,recipient,identifier,kind,body,created):
     message['Message-ID']='<'+identifier+'@deployment-alert.local>'
     sanitized=redact(body,secrets)
     message.set_content(sanitized[:128000]+ ('\n[ПИСЬМО СОКРАЩЕНО; ПОЛНЫЙ ОТЧЁТ ХРАНИТСЯ В ЛОКАЛЬНОЙ ОЧЕРЕДИ]' if len(sanitized)>128000 else ''))
-    context=ssl.create_default_context();port=int(config.get('SMTP_PORT','465' if use_ssl else '587'))
+    context=ssl.create_default_context(cafile=config.get('DEPLOY_ALERTS_CA_FILE'));port=int(config.get('SMTP_PORT','465' if use_ssl else '587'))
     cls=smtplib.SMTP_SSL if use_ssl else smtplib.SMTP
     kwargs={'context':context} if use_ssl else {}
     with cls(host,port,timeout=20,**kwargs) as smtp:

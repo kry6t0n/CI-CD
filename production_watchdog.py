@@ -24,6 +24,18 @@ def save(path,value):
 def now():return datetime.now(timezone(timedelta(hours=3))).isoformat(timespec='seconds')
 
 
+def seed_workbook(path):
+    import zipfile
+    files={
+      '[Content_Types].xml':'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+      '_rels/.rels':'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+      'xl/workbook.xml':'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Probe" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels':'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+      'xl/worksheets/sheet1.xml':'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><f>17*19</f><v>323</v></c></row></sheetData></worksheet>'}
+    with zipfile.ZipFile(path,'w',zipfile.ZIP_DEFLATED) as archive:
+        for name,data in files.items():archive.writestr(name,data)
+
+
 def probe_excel(folder):
     import xlwings as xw
     from owned_excel import existing_excel_pids,record,cleanup
@@ -58,7 +70,22 @@ def probe_excel(folder):
                 if hasattr(error,'hresult'):entry['hresult']=hex(error.hresult&0xffffffff)
             result['saveTests'].append(entry)
             if saved:break
-        if not saved:raise ValueError('Excel SaveAs failed in both tested locations')
+        if not saved:
+            entry={'location':'existing-template-copy','method':'Save'}
+            try:
+                book.close();book=None
+                target=folder/'existing-template-probe.xlsx';seed_workbook(target)
+                book=app.books.open(str(target));book.sheets[0].range('A1').formula='=23*19';app.calculate()
+                if book.sheets[0].range('A1').value!=437:raise ValueError('Existing workbook calculation mismatch')
+                book.api.Save();book.close();book=app.books.open(str(target))
+                if book.sheets[0].range('A1').value!=437:raise ValueError('Saved result mismatch')
+                entry['status']='save-and-reopen-passed';saved=True
+            except Exception as error:
+                entry['status']='save-failed';entry['errorType']=type(error).__name__
+                info=getattr(error,'excepinfo',None)
+                if info:entry['description']=str(info[2] or '')[:1200]
+            result['saveTests'].append(entry)
+        if not saved:raise ValueError('Neither SaveAs nor Save of a prepared workbook passed')
         result.update(status='excel-background-probe-passed',excelVersion=str(app.version))
     except Exception as error:
         result['errorType']=type(error).__name__
