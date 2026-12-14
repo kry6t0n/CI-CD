@@ -16,12 +16,12 @@ def replace_json(path,value):
 
 
 def apply(root,kit,active):
-    root=Path(root);kit=Path(kit);spec=json.loads((kit/'frontend-patch.json').read_text())
+    root=Path(root);kit=Path(kit);spec=json.loads((kit/'frontend-patch.json').read_text(encoding='utf-8-sig'))
     runtime=Path(active['activeRuntime'])
     for name,expected in spec['unchangedFiles'].items():
         path=(runtime/name).resolve()
         if not path.is_relative_to(runtime.resolve()) or digest(path)!=expected:raise ValueError('Frontend patch backend compatibility mismatch')
-    control=runtime/'deploy-cicd/frontend.json';before=json.loads(control.read_text())
+    control=runtime/'deploy-cicd/frontend.json';before=json.loads(control.read_text(encoding='utf-8-sig'))
     if before['commit']==spec['commit']:return {'status':'frontend-already-updated','commit':spec['commit'],'build':before['build']}
     target=root/('frontend-'+spec['commit'][:12]+'-'+uuid4().hex)
     target.mkdir()

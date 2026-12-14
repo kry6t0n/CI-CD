@@ -22,14 +22,14 @@ def status(gh,repo,sha,run,state,description):
 
 def execute(root,request,cfg):
     root=Path(root);ops=root/'operations'
-    active=json.loads((root/'active-production.json').read_text())
+    active=json.loads((root/'active-production.json').read_text(encoding='utf-8-sig'))
     config={'repository':cfg['repository'],'branch':cfg['branch']}
     outcome=stage(root,config)
     if outcome.get('status') not in ('already-staged','artifact-staged'):raise ValueError('Requested artifact is not ready')
     if outcome['commit']!=request['commit'] or outcome['runId']!=request['runId']:raise ValueError('A newer release exists; request must be repeated')
     staged=next((root/'incoming').glob('run-'+str(outcome['runId'])+'-artifact-*'))
-    release=json.loads((staged/'release-manifest.json').read_text())
-    runtime=Path(active['activeRuntime']);baseline=json.loads((ops/'integrity-baseline.json').read_text())
+    release=json.loads((staged/'release-manifest.json').read_text(encoding='utf-8-sig'))
+    runtime=Path(active['activeRuntime']);baseline=json.loads((ops/'integrity-baseline.json').read_text(encoding='utf-8-sig'))
     secrets=[v for k,v in settings(cfg['source']).items() if any(s in k for s in ('PASSWORD','SECRET','TOKEN','KEY'))]
     for entry in baseline.values():
         if entry.get('control'):continue
@@ -42,7 +42,7 @@ def execute(root,request,cfg):
     mode=request['mode']
     if mode=='check':return {'status':'release-verified','commit':release['commit'],'productionChanged':False}
     work=ops/('delivery-'+uuid4().hex);work.mkdir()
-    pointer=runtime/'deploy-cicd/frontend.json';before=json.loads(pointer.read_text())
+    pointer=runtime/'deploy-cicd/frontend.json';before=json.loads(pointer.read_text(encoding='utf-8-sig'))
     # These are the only mutable files in a frontend-only update. Data stores are untouched.
     save(work/'before.json',{'pointer':before,'active':active,'baseline':baseline})
     shutil.copytree(staged/'application/build',work/'frontend-build')
@@ -57,7 +57,7 @@ def execute(root,request,cfg):
         save(ops/'integrity-baseline.json',baseline)
         return {'status':result['status'],'commit':release['commit'],'productionChanged':True,'backupVerified':True,'backendRestarted':False}
     except Exception as error:
-        replace_json(pointer,before);replace_json(root/'active-production.json',json.loads((work/'before.json').read_text())['active'])
+        replace_json(pointer,before);replace_json(root/'active-production.json',json.loads((work/'before.json').read_text(encoding='utf-8-sig'))['active'])
         if not health(before['commit'],runtime=runtime):raise RuntimeError('Previous frontend did not pass health check after rollback')
         box=Outbox(ops)
         box.enqueue('rollback',str(request['runId']),'Проверенный интерфейс восстановлен. Backend и база не перезапускались. До: '+before['commit']+'; кандидат: '+release['commit'])
@@ -76,7 +76,7 @@ def poll(root):
     cfg=json.loads(path.read_text(encoding='utf-8-sig'))
     gh=json.loads((root/'tools.json').read_text(encoding='utf-8-sig'))['gh'];repo=cfg['repository']
     if not re.fullmatch(r'[\w.-]+/[\w.-]+',repo):raise ValueError('Invalid repository')
-    statefile=ops/'delivery-state.json';state=json.loads(statefile.read_text()) if statefile.exists() else {'runs':{}}
+    statefile=ops/'delivery-state.json';state=json.loads(statefile.read_text(encoding='utf-8-sig')) if statefile.exists() else {'runs':{}}
     listing=json.loads(run_gh(gh,['api','repos/'+repo+'/actions/runs?event=workflow_dispatch&per_page=15']))
     runs=[r for r in listing['workflow_runs'] if r['path']=='.github/workflows/release.yml' and r['head_branch']==cfg['branch'] and r['status']=='completed' and r['conclusion']=='success']
     for run in sorted(runs,key=lambda r:r['id'],reverse=True):
@@ -93,7 +93,7 @@ def poll(root):
         try:
             with tempfile.TemporaryDirectory(dir=ops,prefix='request-') as folder:
                 run_gh(gh,['run','download',identity,'--repo',repo,'--name','novotent-delivery-request','--dir',folder])
-                request=json.loads((Path(folder)/'request.json').read_text())
+                request=json.loads((Path(folder)/'request.json').read_text(encoding='utf-8-sig'))
             if request['runId']!=run['id'] or request['commit']!=run['head_sha'] or request['mode'] not in ('check','rehearsal','frontend'):raise ValueError('Invalid request')
             result=execute(root,request,cfg)
             state['runs'][identity]=result;save(statefile,state)

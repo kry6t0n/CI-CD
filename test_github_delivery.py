@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from github_delivery import execute
+from operations_integrity import inventory
 
 
 class DeliveryTests(unittest.TestCase):
@@ -13,7 +14,8 @@ class DeliveryTests(unittest.TestCase):
         (runtime/'backend.py').write_text('original backend')
         (runtime/'deploy-cicd/frontend.json').write_text(json.dumps({'commit':'1'*40,'build':'old-build','backendPort':987}))
         active={'activeRuntime':str(runtime),'activeCommit':'1'*40}
-        (root/'active-production.json').write_text(json.dumps(active));(ops/'integrity-baseline.json').write_text('{}')
+        (root/'active-production.json').write_text(json.dumps(active))
+        (ops/'integrity-baseline.json').write_text(json.dumps({'active':{'root':str(runtime),'commit':'Испытание','files':inventory(runtime)}},ensure_ascii=False),encoding='utf-8')
         staged=root/'incoming/run-7-artifact-9';(staged/'application/build').mkdir(parents=True)
         (staged/'application/build/index.html').write_text('new frontend')
         (staged/'release-manifest.json').write_text(json.dumps({'commit':'2'*40,'files':{'backend.py':hashlib.sha256(b'original backend').hexdigest(),'build/index.html':hashlib.sha256(b'new frontend').hexdigest()}}))
