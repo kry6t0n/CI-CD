@@ -37,8 +37,28 @@ def probe_excel(folder):
         record(folder,app.pid);app.display_alerts=False;app.screen_updating=False
         book=app.books.add();book.sheets[0].range('A1').formula='=17*19';app.calculate()
         if book.sheets[0].range('A1').value!=323:raise ValueError('Excel formula mismatch')
-        target=folder/'probe.xlsx';book.save(str(target));book.close();book=app.books.open(str(target))
-        if book.sheets[0].range('A1').value!=323:raise ValueError('Excel reopen mismatch')
+        import tempfile
+        locations=[('operations',folder),('profile-temp',Path(tempfile.mkdtemp(prefix='novotent-excel-probe-')))]
+        result['saveTests']=[];saved=False
+        for label,directory in locations:
+            entry={'location':label}
+            try:
+                target=directory/'probe.xlsx'
+                marker=directory/'python-write-test.txt';marker.write_text('synthetic');marker.unlink()
+                entry['pythonWriteSucceeded']=True
+                book.api.SaveAs(str(target),51)
+                book.close();book=app.books.open(str(target))
+                if book.sheets[0].range('A1').value!=323:raise ValueError('Excel reopen mismatch')
+                entry['status']='save-and-reopen-passed';saved=True
+            except Exception as error:
+                entry['status']='save-failed';entry['errorType']=type(error).__name__
+                info=getattr(error,'excepinfo',None)
+                if info:entry['description']=str(info[2] or '')[:1200]
+                if info and isinstance(info[5],int):entry['scode']=hex(info[5]&0xffffffff)
+                if hasattr(error,'hresult'):entry['hresult']=hex(error.hresult&0xffffffff)
+            result['saveTests'].append(entry)
+            if saved:break
+        if not saved:raise ValueError('Excel SaveAs failed in both tested locations')
         result.update(status='excel-background-probe-passed',excelVersion=str(app.version))
     except Exception as error:
         result['errorType']=type(error).__name__

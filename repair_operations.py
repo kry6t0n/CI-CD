@@ -30,6 +30,7 @@ def repair(kit):
         shutil.copyfile(kit/name,current)
         data=current.read_bytes();baseline['supervisor']['files'][name]={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'text':redact(data.decode('utf-8'))}
         save(baseline_path,baseline)
+        (ops/'excel-diagnostic-report.json').unlink(missing_ok=True)
         save(ops/'diagnostic-request.json',{'requested':True})
         subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(kit/'repair_operations_task.ps1'),'-OperationsDir',str(ops)],check=True,capture_output=True,timeout=30)
         values=settings(cfg['source']);port=int(values.get('SMTP_PORT','587'))
@@ -53,7 +54,10 @@ def repair(kit):
         except Exception as error:
             smtp['errorType']=type(error).__name__
             if hasattr(error,'smtp_code'):smtp['responseCode']=error.smtp_code
-            if isinstance(error,ssl.SSLCertVerificationError):smtp['certificateVerificationFailed']=True
+            if isinstance(error,ssl.SSLCertVerificationError):
+                smtp['certificateVerificationFailed']=True
+                smtp['verifyCode']=error.verify_code
+                smtp['verifyMessage']=error.verify_message
         outbox=Outbox(ops)
         with outbox.db() as db:db.execute('UPDATE events SET next=0 WHERE sent IS NULL')
         report['mail']=outbox.flush(cfg['source'],cfg['recipient'])
