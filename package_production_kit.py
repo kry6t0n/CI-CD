@@ -19,7 +19,8 @@ def package(rehearsal_kit,report,output):
         raise ValueError('Rehearsal processes must be stopped')
     names=('production_bootstrap.py','production_backend_entry.py','link_production_directory.ps1',
            'novotent_gateway.cjs','backup_application_state.py','verify_database_backup.py',
-           'vm_candidate_rehearsal.py','probe_native_init.py')
+           'vm_candidate_rehearsal.py','probe_native_init.py','operations_mail.py','operations_integrity.py',
+           'production_watchdog.py','owned_excel.py')
     files={name:subprocess.check_output(['git','show',commit+':'+name],cwd=toolkit) for name in names}
     config={k:config[k] for k in ('root','dependencySource','stagedRelease','serverFiles')}
     files['production-config.json']=json.dumps(config,indent=2).encode('utf-8')

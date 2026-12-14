@@ -12,6 +12,7 @@ from uuid import uuid4
 from backup_application_state import backup,private_directory,real,digest
 from verify_database_backup import verify_backup,environment
 from vm_candidate_rehearsal import check_tree,call
+from operations_mail import alert_from_report
 
 
 def static_launcher(text):
@@ -49,6 +50,7 @@ def rollout(cfg,kit,report,progress):
         raise ValueError('Successful native VM rehearsal required')
     release=json.loads((staged/'release-manifest.json').read_text(encoding='utf-8'))
     if release['commit']!=gate['candidateCommit']:raise ValueError('Candidate changed after rehearsal')
+    report.update(candidateCommit=release['commit'],previousCommit=gate['previousBuildIdentity'])
     check_tree(staged/'application',release['files'])
     baseline=real(gate['refreshedStateBackup']['backupDirectory'])
     tested=json.loads((baseline/'private-manifest.json').read_text(encoding='utf-8'))
@@ -133,14 +135,24 @@ def rollout(cfg,kit,report,progress):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--config',type=Path,required=True);args=p.parse_args()
-    kit=args.config.parent.resolve();report={'status':'production-update-blocked','productionEnabled':False,'phase':'kit-integrity'}
+    kit=args.config.parent.resolve();report={'status':'production-update-blocked','productionEnabled':False,'phase':'kit-integrity','attemptId':uuid4().hex}
     process=None
+    cfg={};maintenance=None
     target=kit/'production-update-report.json'
     def progress(phase):report.update(phase=phase);print('Checking: '+phase,flush=True)
     try:
         manifest=json.loads((kit/'production-kit-manifest.json').read_text(encoding='utf-8'));check_tree(kit,manifest['files'])
         cfg=json.loads(args.config.read_text(encoding='utf-8'))
+        ops=Path(cfg['root'])/'operations'
+        if (ops/'config.json').exists():
+            maintenance=ops/'maintenance.json'
+            maintenance.write_text(json.dumps({'expires':time.time()+3600}),encoding='utf-8')
         process=rollout(cfg,kit,report,progress)
+        if maintenance:
+            from operations_integrity import approve_deployment
+            approve_deployment(cfg['root'],report)
+        if report['status']=='production-rolled-back':alert_from_report(cfg['root'],report,str(target)+'|'+report['attemptId'])
+        if maintenance:maintenance.unlink(missing_ok=True)
         report['phase']='running';target.write_text(json.dumps(report,indent=2),encoding='utf-8')
         print(report['status']+'. Site uses the existing port 3000. Refresh browser once. Keep this window open. Send production-update-report.json.',flush=True)
         exit_code=process.wait()
@@ -152,6 +164,11 @@ def main():
         report.update(errorType=type(error).__name__)
         if type(error) is ValueError:report['reason']=str(error)
         target.write_text(json.dumps(report,indent=2),encoding='utf-8');print('Stopped: '+report.get('reason',report['errorType'])+'. Send production-update-report.json.',flush=True)
+        try:
+            if cfg:alert_from_report(cfg['root'],report,str(target)+'|'+report['attemptId'])
+        except Exception:pass
+    finally:
+        if maintenance:maintenance.unlink(missing_ok=True)
 
 
 if __name__=='__main__':main()

@@ -65,7 +65,7 @@ def record(work,pid):
 
 
 def stop(pid,created):
-    dll=api();handle=dll.OpenProcess(0x1001,False,pid)
+    dll=api();handle=dll.OpenProcess(0x101001,False,pid)
     if not handle:
         code=ctypes.get_last_error()
         if code==87:return False
@@ -75,7 +75,10 @@ def stop(pid,created):
         if actual!=created:return False
         if name!='excel.exe':raise ValueError('Refusing to stop a non-Excel process')
         if dll.WaitForSingleObject(handle,0)==0:return False
-        if not dll.TerminateProcess(handle,0):raise ctypes.WinError(ctypes.get_last_error())
+        if not dll.TerminateProcess(handle,0):
+            error=ctypes.get_last_error()
+            if error==5 and dll.WaitForSingleObject(handle,1000)==0:return False
+            raise ctypes.WinError(error)
         if dll.WaitForSingleObject(handle,15000)!=0:raise TimeoutError('Owned Excel did not stop')
         return True
     finally:dll.CloseHandle(handle)
