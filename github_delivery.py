@@ -70,6 +70,54 @@ def execute(root,request,cfg):
 class RehearsalRollback(Exception):pass
 
 
+def queue_constructor(ops, state, request):
+    heartbeat = ops / 'constructor-worker.json'
+    if not heartbeat.exists() or not 0 <= time.time()-json.loads(heartbeat.read_text())['heartbeat'] < 20:
+        raise ValueError('Excel worker offline')
+    if any((ops / ('constructor-'+name+'.json')).exists() for name in ('pending','running')):
+        raise ValueError('Previous attempt requires review')
+    request = {**request, 'expires': time.time()+90}
+    state['runs'][str(request['runId'])] = {'status':'waiting-worker', 'request':request}
+    save(ops / 'delivery-state.json', state)
+    save(ops / 'constructor-pending.json', request)
+
+
+def collect_constructor(ops, state, gh, repo):
+    for identity, entry in state['runs'].items():
+        if entry['status'] != 'waiting-worker':
+            continue
+        request = entry['request']
+        path = ops / ('constructor-result-'+identity+'.json')
+        if path.exists():
+            result = json.loads(path.read_text(encoding='utf-8'))
+            if result['runId'] != request['runId'] or result['commit'] != request['commit']:
+                raise ValueError('Worker result mismatch')
+        elif time.time() > request['expires']:
+            pending = ops / 'constructor-pending.json'
+            try:
+                pending.rename(ops / ('constructor-expired-'+identity+'.json'))
+            except FileNotFoundError:
+                if time.time() > request['expires']+1200 and not entry.get('alerted'):
+                    Outbox(ops).enqueue('update-failed',identity,'Нет результата Excel более 20 минут. Проверьте окно агента. Повторный запуск заблокирован.')
+                    status(gh,repo,request['commit'],identity,'failure','Excel worker timeout; inspect VM before retry')
+                    entry['alerted']=True
+                    save(ops / 'delivery-state.json', state)
+                return True
+            result = {'status':'worker-request-expired'}
+            save(path, {**result,'runId':request['runId'],'commit':request['commit']})
+        else:
+            return True
+        expected = 'constructor-verified' if request['mode']=='constructor-check' else 'constructor-production-updated'
+        ok = result['status']==expected
+        if not ok and result['status']=='worker-request-expired':
+            Outbox(ops).enqueue('update-failed',identity,'Excel не принял запрос GitHub '+identity+'. Обновление не запускалось.')
+        status(gh,repo,request['commit'],identity,'success' if ok else 'failure',result['status'])
+        state['runs'][identity] = result
+        save(ops / 'delivery-state.json', state)
+        return True
+    return False
+
+
 def poll(root):
     root=Path(root);ops=root/'operations';path=ops/'delivery-config.json'
     if not path.exists():return
@@ -77,29 +125,39 @@ def poll(root):
     gh=json.loads((root/'tools.json').read_text(encoding='utf-8-sig'))['gh'];repo=cfg['repository']
     if not re.fullmatch(r'[\w.-]+/[\w.-]+',repo):raise ValueError('Invalid repository')
     statefile=ops/'delivery-state.json';state=json.loads(statefile.read_text(encoding='utf-8-sig')) if statefile.exists() else {'runs':{}}
+    if collect_constructor(ops,state,gh,repo):return
     listing=json.loads(run_gh(gh,['api','repos/'+repo+'/actions/runs?event=workflow_dispatch&per_page=15']))
     runs=[r for r in listing['workflow_runs'] if r['path']=='.github/workflows/release.yml' and r['head_branch']==cfg['branch'] and r['status']=='completed' and r['conclusion']=='success']
     for run in sorted(runs,key=lambda r:r['id'],reverse=True):
         identity=str(run['id'])
         if identity in state['runs']:continue
         if run['actor']['login'] not in cfg['allowedActors']:continue
+        if run['created_at']<cfg['acceptAfter']:continue
         artifacts=json.loads(run_gh(gh,['api','repos/'+repo+'/actions/runs/'+identity+'/artifacts']))
         found=[a for a in artifacts['artifacts'] if a['name']=='novotent-delivery-request' and not a['expired']]
         if not found:continue
-        # Prevent replay of old requests when the agent is first installed.
-        if run['created_at']<cfg['acceptAfter']:continue
         status(gh,repo,run['head_sha'],run['id'],'pending','VM received request; checking verified artifact')
         state['runs'][identity]={'status':'processing'};save(statefile,state)
         try:
             with tempfile.TemporaryDirectory(dir=ops,prefix='request-') as folder:
                 run_gh(gh,['run','download',identity,'--repo',repo,'--name','novotent-delivery-request','--dir',folder])
                 request=json.loads((Path(folder)/'request.json').read_text(encoding='utf-8-sig'))
-            if request['runId']!=run['id'] or request['commit']!=run['head_sha'] or request['mode'] not in ('check','rehearsal','frontend'):raise ValueError('Invalid request')
+            if request['runId']!=run['id'] or request['commit']!=run['head_sha']:raise ValueError('Invalid request')
+            if request['mode'] in ('constructor-check','constructor-update'):
+                if run.get('run_attempt')!=1 or run.get('triggering_actor',{}).get('login') not in cfg['allowedActors']:
+                    raise ValueError('Fresh authorized dispatch required')
+                from datetime import datetime
+                if not 0 <= time.time()-datetime.fromisoformat(run['updated_at'].replace('Z','+00:00')).timestamp() < 900:
+                    raise ValueError('Dispatch expired')
+                queue_constructor(ops,state,request)
+                return
+            if request['mode'] not in ('check','rehearsal','frontend'):raise ValueError('Invalid request')
             result=execute(root,request,cfg)
             state['runs'][identity]=result;save(statefile,state)
             status(gh,repo,run['head_sha'],run['id'],'success',result['status'])
         except Exception as error:
             state['runs'][identity]={'status':'delivery-failed','errorType':type(error).__name__};save(statefile,state)
-            Outbox(ops).enqueue('update-failed',identity,'Не удалось выполнить запрос GitHub '+identity+'. Ошибка: '+type(error).__name__+'. Смотрите статус vm-delivery в GitHub.')
-            status(gh,repo,run['head_sha'],run['id'],'failure','delivery-failed: '+type(error).__name__)
+            reason='Excel worker offline' if str(error)=='Excel worker offline' else type(error).__name__
+            Outbox(ops).enqueue('update-failed',identity,'Не удалось выполнить запрос GitHub '+identity+'. Ошибка: '+reason+'. Смотрите статус vm-delivery в GitHub.')
+            status(gh,repo,run['head_sha'],run['id'],'failure','delivery-failed: '+reason)
         break

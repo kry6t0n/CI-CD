@@ -19,14 +19,14 @@ from operations_integrity import inventory,compare,control_inventory
 from operations_mail import settings,Outbox,redact
 
 
-def update(root,kit):
+def update(root,kit,request=None):
     root=Path(root).resolve();kit=Path(kit).resolve();ops=root/'operations'
     cfg=json.loads((ops/'config.json').read_text(encoding='utf-8-sig'))
     delivery=json.loads((ops/'delivery-config.json').read_text(encoding='utf-8-sig'))
     active=json.loads((root/'active-production.json').read_text(encoding='utf-8-sig'))
     runtime=Path(active['activeRuntime']);before=json.loads((runtime/'deploy-cicd/frontend.json').read_text(encoding='utf-8-sig'))
     identity=uuid4().hex;report={'status':'update-blocked','attemptId':identity,'previousCommit':active['activeCommit'],'productionDataRestored':False}
-    target=ops/'constructor-update-report.json';process=None;stopped=False;monitor_stopped=False;work=None
+    target=ops/'constructor-update-report.json';process=None;stopped=False;monitor_stopped=False;work=None;paused=False;maintenance=False
     def control(action):
         return subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(kit/'backend_process_control.ps1'),'-Runtime',str(runtime),'-OperationsDir',str(ops),'-Action',action],check=True,capture_output=True,timeout=90)
     def launch():
@@ -43,9 +43,14 @@ def update(root,kit):
         print('Verifying successful GitHub release; current application stays running.',flush=True)
         staged_result=stage(root,{'repository':delivery['repository'],'branch':delivery['branch']})
         if staged_result['status'] not in ('already-staged','artifact-staged'):raise ValueError('Successful release required')
-        staged=next((root/'incoming').glob('run-'+str(staged_result['runId'])+'-artifact-*'))
+        staged=root/'incoming'/f"run-{staged_result['runId']}-artifact-{staged_result['artifactId']}-{staged_result['commit'][:12]}"
         manifest=json.loads((staged/'release-manifest.json').read_text(encoding='utf-8-sig'))
         expected='3ae29a0f5b91d56ede893bf8be628ac926a4d5c0'
+        if request is not None:
+            expected=request['commit']
+            if (request['mode'] not in ('constructor-check','constructor-update')
+                    or request['runId']!=staged_result['runId'] or staged_result['commit']!=expected):
+                raise ValueError('Request superseded or invalid')
         if manifest['commit']!=expected:raise ValueError('Unexpected candidate; reviewed constructor release required')
         report['candidateCommit']=expected
         values=settings(cfg['source']);secrets=[v for k,v in values.items() if any(s in k for s in ('PASSWORD','TOKEN','SECRET','KEY'))]
@@ -55,31 +60,53 @@ def update(root,kit):
                 entry['files']={n:v for n,v in entry['files'].items() if not n.startswith('backend/modules/backups/')}
             reader=control_inventory if entry.get('control') else inventory
             if compare(entry['files'],reader(entry['root'],secrets)):raise ValueError('Manual changes require review')
-        # Upgrade only the reviewed monitor helper after its old hash was checked.
-        integrity_target=ops/'operations_integrity.py'
-        shutil.copyfile(integrity_target,ops/('integrity-before-'+identity+'.bak'))
-        shutil.copyfile(kit/'operations_integrity.py',integrity_target)
-        data=integrity_target.read_bytes()
-        baseline['supervisor']['files']['operations_integrity.py']={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'text':redact(data.decode('utf-8'),secrets)}
-        save(ops/'integrity-baseline.json',baseline)
+        if request is None:
+            # Upgrade only the reviewed monitor helper after its old hash was checked.
+            integrity_target=ops/'operations_integrity.py'
+            shutil.copyfile(integrity_target,ops/('integrity-before-'+identity+'.bak'))
+            shutil.copyfile(kit/'operations_integrity.py',integrity_target)
+            data=integrity_target.read_bytes()
+            baseline['supervisor']['files']['operations_integrity.py']={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'text':redact(data.decode('utf-8'),secrets)}
+            save(ops/'integrity-baseline.json',baseline)
+        removed = [n for n in baseline['active']['files']
+                   if n.startswith(('backend/','scripts/','public/'))
+                   and n != 'scripts/start-production-static.js' and n not in manifest['files']]
+        if removed:raise ValueError('Release removes managed files')
         changed=[n for n,h in manifest['files'].items() if not n.startswith('build/') and digest(runtime/n)!=h]
-        if changed!=['backend/modules/department_inputs.py']:raise ValueError('Unexpected non-frontend changes; rollout blocked')
+        report['changedModules']=changed
+        checking=request is not None and request['mode']=='constructor-check'
+        if changed!=['backend/modules/department_inputs.py'] and not (checking and not changed):raise ValueError('Unexpected non-frontend changes; rollout blocked')
         control('inspect')
         work=root/('constructor-update-'+identity);private_directory(work)
-        old_module=runtime/changed[0];shutil.copyfile(old_module,work/'department_inputs-before.py')
+        old_module=runtime/'backend/modules/department_inputs.py';shutil.copyfile(old_module,work/'department_inputs-before.py')
         save(work/'before.json',{'active':active,'pointer':before,'baseline':baseline})
         print('Checking both workbook copies through native Excel; working data is not used.',flush=True)
-        result=subprocess.run([cfg['python'],str(kit/'native_constructor_gate.py'),'--application',str(staged/'application'),'--workspace',str(work)],capture_output=True,text=True,encoding='utf-8',timeout=180)
-        if result.returncode:raise ValueError('Native Excel check failed; application was left running')
+        result=subprocess.run([cfg['python'],'-X','utf8',str(kit/'native_constructor_gate.py'),'--application',str(staged/'application'),'--workspace',str(work)],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=180)
+        if result.returncode:
+            (work/'excel-error.txt').write_text(redact(result.stderr,secrets),encoding='utf-8')
+            raise ValueError('Native Excel check failed; application was left running')
         report['nativeExcel']=json.loads(result.stdout)
+        if report['nativeExcel'].get('workbookTypes')!=['B','D']:raise ValueError('Incomplete Excel checks')
+        if checking:
+            report.update(status='constructor-verified',productionChanged=False)
+            return report
         print('Making fresh verified database and application-state backups.',flush=True)
         servers=list((root/'tools').glob('native-postgresql-13-*'))
         if len(servers)!=1:raise ValueError('Expected one verified PostgreSQL server cache')
         report['databaseBackup']=verify_backup(Path(cfg['source']),root,servers[0],servers[0]/'bin')['backupDirectory']
         report['stateBackup']=backup(Path(cfg['source']),root)['backupDirectory']
+        if request is not None:
+            latest=stage(root,{'repository':delivery['repository'],'branch':delivery['branch']})
+            if latest.get('status')!='already-staged' or latest.get('runId')!=request['runId'] or latest.get('commit')!=expected:
+                raise ValueError('Release superseded during backup')
+            for entry in baseline.values():
+                reader=control_inventory if entry.get('control') else inventory
+                if compare(entry['files'],reader(entry['root'],secrets)):raise ValueError('Files changed during backup')
+            if digest(old_module)!=digest(work/'department_inputs-before.py'):raise ValueError('Module changed during backup')
         save(ops/'maintenance.json',{'expires':time.time()+600})
-        control('monitor-stop');monitor_stopped=True
-        save(runtime/'deploy-cicd/frontend.json',{**before,'paused':True})
+        maintenance=True
+        if request is None:control('monitor-stop');monitor_stopped=True
+        save(runtime/'deploy-cicd/frontend.json',{**before,'paused':True});paused=True
         print('Waiting for idle backend, then switching reviewed module and frontend.',flush=True)
         control('stop');stopped=True
         (runtime/'deploy-cicd/ready').unlink(missing_ok=True)
@@ -111,21 +138,25 @@ def update(root,kit):
             if wait_healthy(process,before['commit']):
                 (runtime/'deploy-cicd/ready').write_text('previous backend restored');report['status']='constructor-production-rolled-back'
                 report['processId']=process.pid
+                replace_json(root/'active-production.json',{**active,'processId':process.pid})
                 Outbox(ops).enqueue('rollback',identity,'Обновление КТО не прошло. Прежний backend и интерфейс восстановлены. БД не откатывалась.')
             else:report['status']='rollback-start-failed'
-        else:replace_json(runtime/'deploy-cicd/frontend.json',before)
+        elif paused:replace_json(runtime/'deploy-cicd/frontend.json',before)
         Outbox(ops).enqueue('update-failed',identity,json.dumps(report,ensure_ascii=False))
     finally:
-        (ops/'maintenance.json').unlink(missing_ok=True)
+        if maintenance:(ops/'maintenance.json').unlink(missing_ok=True)
         if monitor_stopped:control('monitor-start')
-        report['mail']=Outbox(ops).flush(cfg['source'],cfg['recipient']);save(target,report)
-        tools=json.loads((root/'tools.json').read_text(encoding='utf-8-sig'))
-        try:
-            from github_delivery import status
-            status(tools['gh'],delivery['repository'],report.get('candidateCommit',active['activeCommit']),'constructor-'+identity,
-                'success' if report['status']=='constructor-production-updated' else 'failure',report['status'])
-        except Exception:pass
-        print(report['status']+'. Result is in GitHub status vm-delivery/constructor. Keep this window open.',flush=True)
+        if request is None:report['mail']=Outbox(ops).flush(cfg['source'],cfg['recipient'])
+        save(target,report)
+        if request is None:
+            tools=json.loads((root/'tools.json').read_text(encoding='utf-8-sig'))
+            try:
+                from github_delivery import status
+                status(tools['gh'],delivery['repository'],report.get('candidateCommit',active['activeCommit']),'constructor-'+identity,
+                    'success' if report['status']=='constructor-production-updated' else 'failure',report['status'])
+            except Exception:pass
+            print(report['status']+'. Result is in GitHub status vm-delivery/constructor. Keep this window open.',flush=True)
+    if request is not None:return report
     if process and process.poll() is None:
         try:process.wait()
         except KeyboardInterrupt:terminate_owned(process)

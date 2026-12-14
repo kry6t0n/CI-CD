@@ -1,6 +1,24 @@
 import os
 import unittest
+from unittest.mock import patch
 from owned_excel import api,identity,stop,existing_excel_pids
+
+
+class ExitRaceTests(unittest.TestCase):
+    def test_exit_during_image_lookup(self):
+        with patch('owned_excel.api') as api_mock, patch('owned_excel.identity',side_effect=OSError(31,'exited')):
+            dll=api_mock.return_value
+            dll.WaitForSingleObject.side_effect=[258,0]
+            self.assertFalse(stop(1,2))
+            dll.TerminateProcess.assert_not_called()
+            dll.CloseHandle.assert_called_once()
+
+    def test_live_process_lookup_error_still_blocks(self):
+        with patch('owned_excel.api') as api_mock, patch('owned_excel.identity',side_effect=OSError(31,'unknown')):
+            dll=api_mock.return_value
+            dll.WaitForSingleObject.return_value=258
+            with self.assertRaises(OSError):stop(1,2)
+            dll.TerminateProcess.assert_not_called()
 
 
 @unittest.skipUnless(os.name=='nt','Windows handles only')

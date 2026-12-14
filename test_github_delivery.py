@@ -50,3 +50,59 @@ class DeliveryTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main(verbosity=2)
+
+class ConstructorQueueTests(unittest.TestCase):
+    def setUp(self):
+        from constructor_worker import consume
+        from github_delivery import queue_constructor, collect_constructor
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.ops = self.root / 'operations'
+        self.ops.mkdir()
+        self.state = {'runs': {}}
+        self.request = {'commit': 'a'*40, 'runId': 7, 'mode': 'constructor-check'}
+        self.consume = lambda: consume(self.root)
+        self.queue = lambda: queue_constructor(self.ops,self.state,self.request)
+        self.collect = lambda: collect_constructor(self.ops,self.state,'gh','example/private')
+
+    def test_worker_must_be_online(self):
+        with self.assertRaises(ValueError):
+            self.queue()
+        self.assertFalse(self.state['runs'])
+
+    def test_dispatch_once_even_if_status_fails(self):
+        self.consume()
+        self.queue()
+        with patch('constructor_worker.update',return_value={'status':'constructor-verified'}) as update:
+            self.consume()
+            with patch('github_delivery.status',side_effect=RuntimeError):
+                with self.assertRaises(RuntimeError):
+                    self.collect()
+            self.consume()
+            update.assert_called_once()
+        with patch('github_delivery.status') as status:
+            self.assertTrue(self.collect())
+            status.assert_called_once_with('gh','example/private','a'*40,'7','success','constructor-verified')
+            self.assertFalse(self.collect())
+
+    def test_expired_request_never_runs(self):
+        self.consume()
+        self.queue()
+        with patch('github_delivery.status') as status, patch('github_delivery.time.time',return_value=9e9):
+            self.collect()
+            self.assertEqual(status.call_args.args[-1],'worker-request-expired')
+        with patch('constructor_worker.update') as update:
+            self.consume()
+            update.assert_not_called()
+
+    def test_crash_after_claim_never_replays(self):
+        self.consume()
+        self.queue()
+        with patch('constructor_worker.update',side_effect=RuntimeError) as update:
+            for _ in range(2):
+                with self.assertRaises(RuntimeError):
+                    self.consume()
+            update.assert_called_once()
+        with self.assertRaises(ValueError):
+            self.queue()

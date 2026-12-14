@@ -222,9 +222,15 @@ class Supervisor:
         path=self.ops/'config.json'
         if path.exists():self.cfg=json.loads(path.read_text(encoding='utf-8-sig'))
         active=json.loads((self.root/'active-production.json').read_text(encoding='utf-8'))
+        if self.maintenance():return
         if (self.ops/'delivery-config.json').exists():
             from github_delivery import poll
-            poll(self.root)
+            try:poll(self.root)
+            except Exception as error:
+                save(self.ops/'delivery-error.json',{'timeMoscow':now(),'errorType':type(error).__name__})
+                self.event('update-failed','dispatch-'+str(int(time.time()//3600)),
+                           'Не удалось проверить запросы GitHub. Контроль сайта продолжается. '+type(error).__name__)
+            if self.maintenance():return
             active=json.loads((self.root/'active-production.json').read_text(encoding='utf-8'))
         request=self.ops/'diagnostic-request.json'
         if request.exists():

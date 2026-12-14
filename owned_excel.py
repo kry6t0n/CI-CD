@@ -71,7 +71,12 @@ def stop(pid,created):
         if code==87:return False
         raise ctypes.WinError(code)
     try:
-        actual,name=identity(dll,handle)
+        # A terminated process can still have an open kernel handle but no image path.
+        if dll.WaitForSingleObject(handle,0)==0:return False
+        try:actual,name=identity(dll,handle)
+        except OSError:
+            if dll.WaitForSingleObject(handle,1000)==0:return False
+            raise
         if actual!=created:return False
         if name!='excel.exe':raise ValueError('Refusing to stop a non-Excel process')
         if dll.WaitForSingleObject(handle,0)==0:return False

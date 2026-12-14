@@ -10,3 +10,5 @@ Expand-Archive -LiteralPath $zip -DestinationPath $parent
 $source=Join-Path $parent ('CI-CD-'+$Revision)
 & $cfg.python (Join-Path $source 'install_delivery_agent.py') --root $Root --repository $Repository
 if($LASTEXITCODE -ne 0){throw 'Delivery setup failed; existing application remains running'}
+& $cfg.python (Join-Path $source 'constructor_worker.py') --root $Root
+if($LASTEXITCODE -ne 0){throw 'Interactive Excel worker stopped'}
