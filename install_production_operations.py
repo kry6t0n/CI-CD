@@ -63,9 +63,10 @@ def install(kit):
         cfg.update(python=str(source/'.venv/Scripts/python.exe'),node=shutil.which('node'),taskName='NovotentProductionSupervisor')
         prior_config=json.loads((ops/'config.json').read_text(encoding='utf-8-sig')) if (ops/'config.json').exists() else {}
         cfg['installedAt']=prior_config.get('installedAt',datetime.now(timezone.utc).isoformat())
+        cfg['allowApplicationStart']=bool(prior_config.get('allowApplicationStart',False))
         if not cfg['node']:raise ValueError('Node not installed')
         discovery=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-File',str(ops/'discover_update_reports.ps1'),'-Root',str(root)],check=True,capture_output=True,text=True,encoding='utf-8',timeout=30)
-        cfg['reports']=json.loads(discovery.stdout)
+        cfg['reports']=sorted(set(prior_config.get('reports',[]))|set(json.loads(discovery.stdout)))
         (ops/'config.json').write_text(json.dumps(cfg,indent=2),encoding='utf-8')
         if (kit/'frontend-patch.json').exists():
             ui=apply_frontend(root,kit,active);report['frontend']=ui
@@ -74,11 +75,12 @@ def install(kit):
             baselines['frontend']={'root':str(Path(ui['build']).parent),'commit':ui['commit'],'files':inventory(Path(ui['build']).parent,secrets)}
             (ops/'integrity-baseline.json').write_text(json.dumps(baselines,ensure_ascii=False),encoding='utf-8')
         outbox=Outbox(ops)
-        outbox.enqueue('mail-test','installation-'+active['activeCommit'],
+        test_event=outbox.enqueue('mail-test','installation-'+active['activeCommit'],
             'Подключение уведомлений авторасчётки.\nАдресат настроен.\nУстановленная версия: '+active['activeCommit']+
             '\nПроверяются сбои обновления, откаты и ручные изменения кода, настроек и Excel-шаблонов.\nЭто одно проверочное письмо; рабочие данные не менялись.')
         mail=outbox.flush(source,cfg['recipient'])
         report['mail']=mail
+        with outbox.db() as db:test_sent=db.execute('SELECT sent FROM events WHERE id=?',(test_event,)).fetchone()[0] is not None
         # SMTP failure must not prevent installing the boot task; durable outbox retries.
         subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(ops/'register_production_task.ps1'),'-OperationsDir',str(ops)],check=True)
         task=json.loads((ops/'task-install-report.json').read_text(encoding='utf-8-sig'))
@@ -90,7 +92,7 @@ def install(kit):
         status=json.loads((ops/'operations-status.json').read_text())
         enabled=task['status']=='startup-task-installed'
         report.update(status='operations-installed' if enabled else 'operations-installed-monitoring-only',monitor=status,autostartConfigured=enabled,rebootTested=False,
-                      smtpAccepted=bool(mail['sent']),mailDeliveryToInboxVerified=False)
+                      smtpAccepted=test_sent,mailDeliveryToInboxVerified=False)
     except Exception as error:
         report['errorType']=type(error).__name__
         if type(error) is ValueError:report['reason']=str(error)
