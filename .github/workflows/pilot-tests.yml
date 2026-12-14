@@ -32,6 +32,8 @@ jobs:
         run: python -m unittest -v test_novotent_release test_windows_db_probe test_novotent_agent test_http_archive test_postgres_archive_resolver test_stage_novotent_release test_db_connection_probe test_verify_database_backup test_backup_application_state test_vm_candidate_rehearsal test_rebuild_snapshot_frontend test_owned_excel test_production_bootstrap test_production_operations
       - name: Verify served version, same-origin API and switching
         run: node --test test_novotent_gateway.cjs
+      - name: Verify explicit GitHub delivery and frontend rollback
+        run: python -m unittest -v test_github_delivery
       - name: Test release, verified backups, rollback and notification outbox
         run: python -m unittest -v test_deploykit
       - name: Test component selection and exact Git release comparisons

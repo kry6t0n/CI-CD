@@ -222,6 +222,10 @@ class Supervisor:
         path=self.ops/'config.json'
         if path.exists():self.cfg=json.loads(path.read_text(encoding='utf-8-sig'))
         active=json.loads((self.root/'active-production.json').read_text(encoding='utf-8'))
+        if (self.ops/'delivery-config.json').exists():
+            from github_delivery import poll
+            poll(self.root)
+            active=json.loads((self.root/'active-production.json').read_text(encoding='utf-8'))
         request=self.ops/'diagnostic-request.json'
         if request.exists():
             request.unlink()
