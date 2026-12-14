@@ -20,7 +20,8 @@ def repair(kit):
     report={'status':'repair-blocked','applicationStopped':False,'productionDataModified':False}
     try:
         manifest=json.loads((kit/'repair-manifest.json').read_text());check_tree(kit,manifest['files'])
-        root=Path(json.loads((kit/'repair-config.json').read_text())['root']);ops=root/'operations'
+        repair_cfg=json.loads((kit/'repair-config.json').read_text())
+        root=Path(repair_cfg['root']);ops=root/'operations'
         cfg=json.loads((ops/'config.json').read_text(encoding='utf-8-sig'))
         baseline_path=ops/'integrity-baseline.json';baseline=json.loads(baseline_path.read_text(encoding='utf-8'))
         name='production_watchdog.py';current=ops/name
@@ -38,8 +39,9 @@ def repair(kit):
             shutil.copyfile(kit/'operations_mail.py',mail_target)
             data=mail_target.read_bytes();baseline['supervisor']['files']['operations_mail.py']={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'text':redact(data.decode('utf-8'))}
             save(baseline_path,baseline)
-        (ops/'excel-diagnostic-report.json').unlink(missing_ok=True)
-        save(ops/'diagnostic-request.json',{'requested':True})
+        check_excel=not repair_cfg.get('skipExcelProbe',False)
+        if check_excel:(ops/'excel-diagnostic-report.json').unlink(missing_ok=True)
+        if check_excel:save(ops/'diagnostic-request.json',{'requested':True})
         subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(kit/'repair_operations_task.ps1'),'-OperationsDir',str(ops)],check=True,capture_output=True,timeout=30)
         values=settings(cfg['source']);port=int(values.get('SMTP_PORT','587'))
         use_ssl=values.get('SMTP_USE_SSL','false').lower() in ('true','1','yes','on')
@@ -76,8 +78,9 @@ def repair(kit):
         with outbox.db() as db:db.execute('UPDATE events SET next=0 WHERE sent IS NULL')
         report['mail']=outbox.flush(cfg['source'],cfg['recipient'])
         deadline=time.monotonic()+110
-        while time.monotonic()<deadline and not (ops/'excel-diagnostic-report.json').exists():time.sleep(1)
-        if (ops/'excel-diagnostic-report.json').exists():report['excel']=json.loads((ops/'excel-diagnostic-report.json').read_text(encoding='utf-8'))
+        while check_excel and time.monotonic()<deadline and not (ops/'excel-diagnostic-report.json').exists():time.sleep(1)
+        if check_excel and (ops/'excel-diagnostic-report.json').exists():report['excel']=json.loads((ops/'excel-diagnostic-report.json').read_text(encoding='utf-8'))
+        report['excelAutostartDeferred']=not check_excel
         active=json.loads((root/'active-production.json').read_text())
         report.update(status='health-check-repaired',siteHealthy=health(active.get('frontendCommit',active['activeCommit']),runtime=active['activeRuntime']),autostartConfigured=cfg.get('allowApplicationStart',False))
     except Exception as error:report['errorType']=type(error).__name__
