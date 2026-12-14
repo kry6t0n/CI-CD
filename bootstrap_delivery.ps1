@@ -1,5 +1,12 @@
 param([Parameter(Mandatory=$true)][string]$Revision,[Parameter(Mandatory=$true)][string]$Repository,[string]$Root='C:\NovotentDeploy')
 $ErrorActionPreference='Stop'
+foreach($name in 'constructor-running.json','constructor-pending.json','maintenance.json'){
+ if(Test-Path -LiteralPath (Join-Path $Root "operations/$name")){throw 'Review pending deployment before upgrading the agent'}
+}
+$heartbeat=Join-Path $Root 'operations/constructor-worker.json'
+if((Test-Path -LiteralPath $heartbeat) -and ((Get-Date)-(Get-Item -LiteralPath $heartbeat).LastWriteTime).TotalSeconds -lt 12){
+ throw 'Stop the previous idle EXCEL_WORKER_READY worker and wait 15 seconds. Leave the production application open.'
+}
 if($Revision -notmatch '^[0-9a-f]{40}$'){throw 'Expected immutable toolkit revision'}
 $cfg=Get-Content -LiteralPath (Join-Path $Root 'operations/config.json') -Raw -Encoding UTF8|ConvertFrom-Json
 $parent=Join-Path $Root ('delivery-install-'+[guid]::NewGuid().ToString('N'))

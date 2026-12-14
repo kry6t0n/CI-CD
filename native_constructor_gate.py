@@ -46,6 +46,28 @@ def run(application,workspace):
             app=None;gc.collect();deadline=time.monotonic()+10
             while pid in existing_excel_pids() and time.monotonic()<deadline:time.sleep(.25)
             cleanup(workspace)
+    extra=workspace/'templates.json'
+    if extra.exists():
+        for index,name in enumerate(json.loads(extra.read_text(encoding='utf-8'))):
+            target=workspace/f'template-{index}.xlsx'
+            shutil.copyfile(application/name,target)
+            before=existing_excel_pids()
+            app=None
+            try:
+                app=xw.App(visible=False,add_book=False)
+                if app.pid in before:
+                    app=None
+                    raise ValueError('Existing Excel refused')
+                record(workspace,app.pid)
+                app.display_alerts=False
+                app.api.AutomationSecurity=3
+                book=app.books.open(str(target),update_links=False)
+                app.calculate()
+                book.save()
+                book.close()
+            finally:
+                if app:app.quit()
+                cleanup(workspace)
     return {'status':'native-constructor-check-passed','workbookTypes':results,'productionDatabaseAccessed':False}
 
 

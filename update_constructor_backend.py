@@ -1,4 +1,4 @@
-"""Interactive Windows rollout of the reviewed constructor normalization module only."""
+"""Interactive Windows release worker with preflight and file rollback."""
 import argparse
 import hashlib
 import json
@@ -48,7 +48,7 @@ def update(root,kit,request=None):
         expected='3ae29a0f5b91d56ede893bf8be628ac926a4d5c0'
         if request is not None:
             expected=request['commit']
-            if (request['mode'] not in ('constructor-check','constructor-update')
+            if (request['mode'] not in ('constructor-check','constructor-update','application-check','application-update')
                     or request['runId']!=staged_result['runId'] or staged_result['commit']!=expected):
                 raise ValueError('Request superseded or invalid')
         if manifest['commit']!=expected:raise ValueError('Unexpected candidate; reviewed constructor release required')
@@ -72,28 +72,56 @@ def update(root,kit,request=None):
                    if n.startswith(('backend/','scripts/','public/'))
                    and n != 'scripts/start-production-static.js' and n not in manifest['files']]
         if removed:raise ValueError('Release removes managed files')
-        changed=[n for n,h in manifest['files'].items() if not n.startswith('build/') and digest(runtime/n)!=h]
-        report['changedModules']=changed
-        checking=request is not None and request['mode']=='constructor-check'
-        if changed!=['backend/modules/department_inputs.py'] and not (checking and not changed):raise ValueError('Unexpected non-frontend changes; rollout blocked')
+        import application_rollout as rollout
+        app=staged/'application'
+        broad=request and request['mode'].startswith('application-')
+        checking=request and request['mode'].endswith('-check')
+        changed=rollout.plan(runtime,app,manifest['files'])
+        if not broad and changed!=['backend/modules/department_inputs.py'] and not (checking and not changed):
+            raise ValueError('Unexpected non-frontend changes; rollout blocked')
+        if not changed and not checking:raise ValueError('Use frontend mode for UI-only releases')
+        report['changedModules']=list(changed)
+        receipt=ops/'application-verified.json'
+        proof={'commit':expected,'baseline':digest(ops/'integrity-baseline.json'),
+               'files':{n:h for n,h in manifest['files'].items() if not n.startswith('build/')}}
+        if broad and checking:
+            receipt.unlink(missing_ok=True)
+        if broad and not checking:
+            if not receipt.exists() or json.loads(receipt.read_text(encoding='utf-8')).get('release')!=proof:
+                raise ValueError('Run application-check on this commit first')
         control('inspect')
         work=root/('constructor-update-'+identity);private_directory(work)
-        old_module=runtime/'backend/modules/department_inputs.py';shutil.copyfile(old_module,work/'department_inputs-before.py')
+        columns=rollout.additions(app/rollout.SCHEMA) if rollout.SCHEMA in changed else []
+        python=rollout.prepare_dependencies(cfg,app,runtime,work,changed)
+        packages=[]
+        if rollout.REQ in changed:
+            packages=sorted(subprocess.check_output([python,'-m','pip','freeze'],text=True,timeout=60).splitlines())
+        verified={'release':proof,'packages':packages}
+        if broad and not checking and json.loads(receipt.read_text(encoding='utf-8'))!=verified:
+            raise ValueError('Dependency versions changed since verification')
+        hashes=rollout.snapshot(runtime,work,changed)
+        save(work/'templates.json',[n for n in changed if n.endswith('.xlsx')])
+        report['fileBackup']=str(work)
         save(work/'before.json',{'active':active,'pointer':before,'baseline':baseline})
         print('Checking both workbook copies through native Excel; working data is not used.',flush=True)
-        result=subprocess.run([cfg['python'],'-X','utf8',str(kit/'native_constructor_gate.py'),'--application',str(staged/'application'),'--workspace',str(work)],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=180)
+        result=subprocess.run([python,'-X','utf8',str(kit/'native_constructor_gate.py'),'--application',str(staged/'application'),'--workspace',str(work)],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=180)
         if result.returncode:
             (work/'excel-error.txt').write_text(redact(result.stderr,secrets),encoding='utf-8')
             raise ValueError('Native Excel check failed; application was left running')
         report['nativeExcel']=json.loads(result.stdout)
         if report['nativeExcel'].get('workbookTypes')!=['B','D']:raise ValueError('Incomplete Excel checks')
-        if checking:
-            report.update(status='constructor-verified',productionChanged=False)
+        if checking and not columns:
+            if broad:save(receipt,verified)
+            report.update(status='application-verified' if broad else 'constructor-verified',productionChanged=False)
             return report
         print('Making fresh verified database and application-state backups.',flush=True)
         servers=list((root/'tools').glob('native-postgresql-13-*'))
         if len(servers)!=1:raise ValueError('Expected one verified PostgreSQL server cache')
-        report['databaseBackup']=verify_backup(Path(cfg['source']),root,servers[0],servers[0]/'bin')['backupDirectory']
+        report['databaseBackup']=verify_backup(Path(cfg['source']),root,servers[0],servers[0]/'bin',columns=columns)['backupDirectory']
+        if checking:
+            save(receipt,verified)
+            report.update(status='application-verified',productionChanged=False)
+            return report
         report['stateBackup']=backup(Path(cfg['source']),root)['backupDirectory']
         if request is not None:
             latest=stage(root,{'repository':delivery['repository'],'branch':delivery['branch']})
@@ -102,15 +130,28 @@ def update(root,kit,request=None):
             for entry in baseline.values():
                 reader=control_inventory if entry.get('control') else inventory
                 if compare(entry['files'],reader(entry['root'],secrets)):raise ValueError('Files changed during backup')
-            if digest(old_module)!=digest(work/'department_inputs-before.py'):raise ValueError('Module changed during backup')
+            if digest(ops/'integrity-baseline.json')!=proof['baseline']:raise ValueError('Baseline changed')
+            for n,h in hashes.items():
+                if h and digest(work/'before'/n)!=h:raise ValueError('Invalid file backup')
         save(ops/'maintenance.json',{'expires':time.time()+600})
         maintenance=True
         if request is None:control('monitor-stop');monitor_stopped=True
         save(runtime/'deploy-cicd/frontend.json',{**before,'paused':True});paused=True
-        print('Waiting for idle backend, then switching reviewed module and frontend.',flush=True)
+        print('Waiting for idle backend, then switching verified files and frontend.',flush=True)
         control('stop');stopped=True
         (runtime/'deploy-cicd/ready').unlink(missing_ok=True)
-        shutil.copyfile(staged/'application'/changed[0],old_module)
+        for n in changed:
+            if n==rollout.LAUNCHER:
+                rollout.replace(runtime/n,work/'launcher.js',digest(work/'launcher.js'))
+            else:rollout.replace(runtime/n,app/n,manifest['files'][n])
+        if columns:
+            from dotenv import dotenv_values
+            db=dotenv_values(Path(cfg['source'])/'.env_global',encoding='utf-8-sig')
+            credentials={k:db['DB_PRIMARY_'+v] for k,v in [('host','HOST'),('dbname','NAME'),('user','USER'),('password','PASSWORD')]}
+            credentials['port']=int(db.get('DB_PRIMARY_PORT') or 5432)
+            if credentials['dbname']!='novotent_xslx':raise ValueError('Unexpected database')
+            rollout.migrate(credentials,columns)
+            report['additiveColumnsRetainedOnRollback']=columns
         # Keep the old frontend until backend startup is verified.
         replace_json(runtime/'deploy-cicd/frontend.json',before)
         process=launch()
@@ -125,18 +166,18 @@ def update(root,kit,request=None):
         save(ops/'integrity-baseline.json',baseline)
         (runtime/'deploy-cicd/ready').write_text('native constructor and signed API checks passed')
         if not health(expected,runtime=runtime):raise ValueError('Final signed API check failed')
-        report.update(status='constructor-production-updated',activeCommit=expected,processId=process.pid)
+        report.update(status='application-production-updated' if broad else 'constructor-production-updated',activeCommit=expected,processId=process.pid)
     except Exception as error:
         report['errorType']=type(error).__name__
         if type(error) is ValueError:report['reason']=str(error)
         if stopped:
             if process:terminate_owned(process)
-            shutil.copyfile(work/'department_inputs-before.py',runtime/'backend/modules/department_inputs.py')
+            rollout.restore(runtime,work,hashes)
             replace_json(runtime/'deploy-cicd/frontend.json',before);replace_json(root/'active-production.json',active)
             replace_json(ops/'integrity-baseline.json',json.loads((work/'before.json').read_text(encoding='utf-8'))['baseline'])
             process=launch()
             if wait_healthy(process,before['commit']):
-                (runtime/'deploy-cicd/ready').write_text('previous backend restored');report['status']='constructor-production-rolled-back'
+                (runtime/'deploy-cicd/ready').write_text('previous backend restored');report['status']='application-production-rolled-back' if broad else 'constructor-production-rolled-back'
                 report['processId']=process.pid
                 replace_json(root/'active-production.json',{**active,'processId':process.pid})
                 Outbox(ops).enqueue('rollback',identity,'Обновление КТО не прошло. Прежний backend и интерфейс восстановлены. БД не откатывалась.')

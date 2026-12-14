@@ -56,3 +56,40 @@ interruption. Inspect operations/constructor-update-report.json, the running ver
 the active pointer and application health before resolving an interrupted attempt.
 Do not remove a running marker to force another deployment. If GitHub reporting
 fails, the monitor retries the status using the saved result.
+
+## Application releases
+
+Install the matching monitor and interactive worker together. Stop the previous
+idle Excel worker before starting a replacement. Leave the live application
+console open. Never install an agent while a request is in progress.
+
+1. Dispatch application-check for the intended branch head. Wait for
+   application-verified on the commit. This checks file scope, Python syntax,
+   workbook structure, real Excel on disposable copies and dependency setup.
+   A schema proposal also triggers read-only backup and a local restore test.
+2. Dispatch application-update for the same commit. A changed baseline, different
+   Python versions, failed backup or superseding release blocks the switch.
+   The worker pauses the gateway, waits for idle, installs files, starts the
+   service and checks signed API access. Expect a brief interruption.
+3. Confirm application-production-updated in the VM status and compare the
+   served release. Inspect operations/constructor-update-report.json locally
+   for details. Keep release directories, including environments referenced
+   by the active launcher. Do not remove the original project junction targets.
+
+Existing Python and XLSX files directly under backend or backend/modules are
+supported. New modules, renamed sheets and removed files require review.
+A workbook opening successfully does not validate engineering assumptions.
+Check representative calculations before authorizing a template change.
+
+Changes to backend/requirements.txt use a separate virtual environment with
+binary packages only. Node dependencies use a separate npm ci installation
+without lifecycle scripts. The production gateway serves CI-built assets.
+A failed dependency installation leaves the running service unchanged.
+
+Optional backend/schema-additions.json is an append-only JSON list.
+Example entry: {"table":"example","column":"category","type":"text"}.
+Only simple nullable columns without defaults are supported. The same plan
+runs on a restored PostgreSQL copy first. App rollback retains those columns
+to preserve new data. Ensure old code tolerates extra columns. Review all
+SQL changes separately. Static checks for changed DDL literals are a guard,
+not a SQL parser. Destructive migrations are outside this workflow.

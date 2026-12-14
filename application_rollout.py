@@ -1,0 +1,179 @@
+"""Plan reversible file updates and constrained additive PostgreSQL changes."""
+import ast
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+from uuid import uuid4
+import zipfile
+from xml.etree import ElementTree as ET
+
+from backup_application_state import digest
+
+SCHEMA = 'backend/schema-additions.json'
+LAUNCHER = 'scripts/start-production-static.js'
+REQ = 'backend/requirements.txt'
+NODE = {'package.json','package-lock.json'}
+
+
+def additions(path):
+    if not path.exists():
+        return []
+    rows = json.loads(path.read_text(encoding='utf-8-sig'))
+    if not isinstance(rows,list):
+        raise ValueError('Expected column list')
+    seen=set()
+    for row in rows:
+        if not isinstance(row,dict) or set(row)!={'table','column','type'}:
+            raise ValueError('Only additive columns supported')
+        pair=(row['table'],row['column'])
+        if any(not re.fullmatch('[a-z][a-z0-9_]{0,62}',v) for v in pair) or pair in seen:
+            raise ValueError('Invalid column identity')
+        if row['type'] not in ('integer','text','boolean','numeric','bigint','date'):
+            raise ValueError('Unsupported type')
+        seen.add(pair)
+    return rows
+
+
+def migrate(credentials,rows):
+    from contextlib import closing
+    import psycopg2
+    from psycopg2 import sql
+    with closing(psycopg2.connect(**credentials,connect_timeout=5,
+            options='-c lock_timeout=3000 -c statement_timeout=15000')) as db:
+        with db, db.cursor() as cur:
+            for row in rows:
+                t,c,k=row['table'],row['column'],row['type']
+                cur.execute("SELECT data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema='public' AND table_name=%s AND column_name=%s",(t,c))
+                existing=cur.fetchone()
+                if existing:
+                    if existing!=(k,'YES',None):
+                        raise ValueError('Column conflicts with planned type')
+                    continue
+                cur.execute(sql.SQL("ALTER TABLE ONLY public.{} ADD COLUMN {} {}").format(
+                    sql.Identifier(t),sql.Identifier(c),sql.SQL(k)))
+
+
+def workbook(path):
+    with zipfile.ZipFile(path) as book:
+        if book.testzip() or any(n.lower().endswith('vbaproject.bin') for n in book.namelist()):
+            raise ValueError('Invalid workbook or VBA')
+        tree=ET.fromstring(book.read('xl/workbook.xml'))
+        sheets=[s.attrib['name'] for s in tree.findall('.//{*}sheet')]
+        if not sheets:
+            raise ValueError('Empty workbook')
+        for n in book.namelist():
+            if n.startswith('xl/worksheets/') and n.endswith('.xml'):
+                for f in ET.fromstring(book.read(n)).iterfind('.//{*}f'):
+                    if '#REF!' in (f.text or ''):
+                        raise ValueError('Broken formula reference')
+        return sheets
+
+
+def ddl(path):
+    tree=ast.parse(path.read_bytes())
+    compile(tree,str(path),'exec')
+    return sorted(n.value for n in ast.walk(tree) if isinstance(n,ast.Constant)
+                  and isinstance(n.value,str) and re.search(r'(?i)\b(create|drop|alter|truncate|rename)\s+(table|column|schema|index|view|type|database|sequence)\b',n.value))
+
+
+def plan(runtime,app,files):
+    changes=[]
+    for name,h in files.items():
+        if name.startswith('build/'):
+            continue
+        old,new=runtime/name,app/name
+        if not old.resolve().is_relative_to(runtime.resolve()) or old.resolve()!=old.absolute():
+            raise ValueError('Unexpected deployment path')
+        if old.exists() and digest(old)==h:
+            continue
+        if digest(new)!=h:
+            raise ValueError('Changed candidate')
+        if name==SCHEMA:
+            prev=additions(old)
+            if additions(new)[:len(prev)]!=prev:
+                raise ValueError('Migration history changed')
+        elif not old.is_file():
+            raise ValueError('New file needs review')
+        elif re.fullmatch(r'backend/(?:modules/)?[^/]+\.py',name):
+            if ddl(old)!=ddl(new):
+                raise ValueError('Use schema-additions for DDL')
+        elif re.fullmatch(r'backend/(?:modules/)?[^/]+\.xlsx',name):
+            if workbook(old)!=workbook(new):
+                raise ValueError('Workbook sheet contract changed')
+        elif name not in NODE|{REQ}:
+            raise ValueError('Unsupported runtime change')
+        changes.append(name)
+    return changes
+
+
+def prepare_dependencies(cfg,app,runtime,work,changes):
+    python=cfg['python']
+    launcher=(runtime/LAUNCHER).read_text(encoding='utf-8')
+    def run(args):
+        subprocess.run(args,cwd=work,capture_output=True,check=True,timeout=420)
+    if REQ in changes:
+        for line in (app/REQ).read_text().splitlines():
+            if line.strip() and not line.startswith('#') and not re.fullmatch(r'[A-Za-z0-9][\w.-]*[\d.,<>=!~]*(?:; sys_platform == .win32.)?',line):
+                raise ValueError('Only named Python packages supported')
+        run([python,'-m','venv',str(work/'venv')])
+        python=str(work/'venv/Scripts/python.exe')
+        pip=[cfg['python'],'-m','pip','--python',python]
+        run([*pip,'install','--only-binary=:all:','--disable-pip-version-check','-r',str(app/REQ)])
+        run([*pip,'check'])
+        run([python,'-c','import flask,flask_cors,dotenv,psycopg2,requests,xlwings,openpyxl,reportlab'])
+        launcher,count=re.subn(r'^const python = .*?;$',lambda _: 'const python = '+json.dumps(python)+';',launcher,flags=re.M)
+        if count!=1:raise ValueError('Unknown Python launcher')
+    if NODE.intersection(changes):
+        for name in NODE:shutil.copyfile(app/name,work/name)
+        cli=Path(cfg['node']).parent/'node_modules/npm/bin/npm-cli.js'
+        run([cfg['node'],str(cli),'ci','--ignore-scripts','--no-audit','--no-fund'])
+        dotenv=json.dumps(str(work/'node_modules/dotenv'))
+        run([cfg['node'],'-e','require('+dotenv+').parse("A=1")'])
+        launcher,count=re.subn(r'^const dotenv = require\(.*?\);$',lambda _: 'const dotenv = require('+dotenv+');',launcher,flags=re.M)
+        if count!=1:raise ValueError('Unknown Node launcher')
+    if (NODE|{REQ}).intersection(changes):
+        path=work/'launcher.js'
+        path.write_text(launcher,encoding='utf-8')
+        run([cfg['node'],'--check',str(path)])
+        changes.append(LAUNCHER)
+    return python
+
+
+def snapshot(runtime,work,changes):
+    hashes={}
+    for name in changes:
+        path=runtime/name
+        hashes[name]=digest(path) if path.exists() else None
+        if hashes[name]:
+            copy=work/'before'/name
+            copy.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(path,copy)
+            if digest(copy)!=hashes[name]:raise ValueError('Invalid backup')
+    (work/'file-hashes.json').write_text(json.dumps(hashes))
+    return hashes
+
+
+def replace(path,source,expected):
+    tmp=path.with_name('.swap-'+uuid4().hex)
+    try:
+        shutil.copyfile(source,tmp)
+        if digest(tmp)!=expected:raise ValueError('File hash mismatch')
+        os.replace(tmp,path)
+        if path.suffix=='.py':
+            for cached in (path.parent/'__pycache__').glob(path.stem+'.*.pyc'):
+                cached.unlink(missing_ok=True)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def restore(runtime,work,hashes):
+    for name,h in hashes.items():
+        path=runtime/name
+        if h is None:
+            if name!=SCHEMA:raise ValueError('Unexpected new file')
+            path.unlink(missing_ok=True)
+        elif not path.exists() or digest(path)!=h:
+            replace(path,work/'before'/name,h)

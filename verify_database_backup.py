@@ -123,7 +123,7 @@ def fingerprint(connection):
     return {'tables':tables,'structure':structures}
 
 
-def verify_backup(project,root,server,client,connect=None,run=command,progress=lambda phase:None):
+def verify_backup(project,root,server,client,connect=None,run=command,progress=lambda phase:None,columns=()):
     from dotenv import dotenv_values
     import psycopg2
     connect=connect or psycopg2.connect
@@ -195,6 +195,9 @@ def verify_backup(project,root,server,client,connect=None,run=command,progress=l
             restored.set_session(isolation_level='REPEATABLE READ',readonly=True)
             actual=fingerprint(restored)
         if actual!=expected:raise ValueError('Restored database contents or structure differ')
+        if columns:
+            from application_rollout import migrate
+            migrate(dict(host='127.0.0.1',port=port,user='backup_verifier',password=password,dbname='backup_verify'),columns)
         result={'schema':1,'status':'backup-restored-and-verified','productionEnabled':False,'databaseModified':False,
                 'sourceReadOnly':True,'restoreTarget':'new-loopback-cluster','tablesVerified':len(expected['tables']),
                 'dumpBytes':archive.stat().st_size,'dumpSha256':hashlib.sha256(archive.read_bytes()).hexdigest(),

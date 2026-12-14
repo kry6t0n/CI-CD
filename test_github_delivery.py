@@ -71,6 +71,16 @@ class ConstructorQueueTests(unittest.TestCase):
             self.queue()
         self.assertFalse(self.state['runs'])
 
+    def test_application_check_result_cannot_confirm_update(self):
+        self.request['mode']='application-update'
+        self.consume()
+        self.queue()
+        with patch('constructor_worker.update',return_value={'status':'application-verified'}):
+            self.consume()
+        with patch('github_delivery.status') as status:
+            self.collect()
+            self.assertEqual(status.call_args.args[-2],'failure')
+
     def test_dispatch_once_even_if_status_fails(self):
         self.consume()
         self.queue()

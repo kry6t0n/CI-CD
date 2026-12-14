@@ -107,7 +107,10 @@ def collect_constructor(ops, state, gh, repo):
             save(path, {**result,'runId':request['runId'],'commit':request['commit']})
         else:
             return True
-        expected = 'constructor-verified' if request['mode']=='constructor-check' else 'constructor-production-updated'
+        expected = {'constructor-check':'constructor-verified',
+                    'constructor-update':'constructor-production-updated',
+                    'application-check':'application-verified',
+                    'application-update':'application-production-updated'}[request['mode']]
         ok = result['status']==expected
         if not ok and result['status']=='worker-request-expired':
             Outbox(ops).enqueue('update-failed',identity,'Excel не принял запрос GitHub '+identity+'. Обновление не запускалось.')
@@ -143,7 +146,7 @@ def poll(root):
                 run_gh(gh,['run','download',identity,'--repo',repo,'--name','novotent-delivery-request','--dir',folder])
                 request=json.loads((Path(folder)/'request.json').read_text(encoding='utf-8-sig'))
             if request['runId']!=run['id'] or request['commit']!=run['head_sha']:raise ValueError('Invalid request')
-            if request['mode'] in ('constructor-check','constructor-update'):
+            if request['mode'] in ('constructor-check','constructor-update','application-check','application-update'):
                 if run.get('run_attempt')!=1 or run.get('triggering_actor',{}).get('login') not in cfg['allowedActors']:
                     raise ValueError('Fresh authorized dispatch required')
                 from datetime import datetime

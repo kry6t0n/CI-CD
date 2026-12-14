@@ -64,7 +64,24 @@ class NativeBackupTests(unittest.TestCase):
                     "CREATE TABLE example(id serial PRIMARY KEY,note text NOT NULL, value numeric CHECK(value>0)); "
                     "INSERT INTO example(note,value) VALUES ('synthetic-one',1.5),('synthetic-two',2); CREATE INDEX note_idx ON example(note);"],env)
                 (root/'.env_global').write_text(f'DB_PRIMARY_HOST=127.0.0.1\nDB_PRIMARY_PORT={port}\nDB_PRIMARY_NAME=novotent_xslx\nDB_PRIMARY_USER=synthetic\nDB_PRIMARY_PASSWORD=synthetic-only\n',encoding='utf-8')
-                result=verify_backup(root,root,server,client)
+                from application_rollout import migrate
+                columns=[dict(table='example',column='category',type='text')]
+                result=verify_backup(root,root,server,client,columns=columns)
+                credentials=dict(host='127.0.0.1',port=port,user='synthetic',dbname='novotent_xslx')
+                import psycopg2
+                from contextlib import closing
+                with closing(psycopg2.connect(**credentials)) as db,db.cursor() as cur:
+                    db.autocommit=True
+                    cur.execute('SELECT * FROM example')
+                    self.assertEqual(len(cur.description),3)
+                    with self.assertRaises(ValueError):
+                        migrate(credentials,columns+[dict(table='example',column='note',type='integer')])
+                    cur.execute('SELECT * FROM example')
+                    self.assertEqual(len(cur.description),3)
+                    migrate(credentials,columns)
+                    migrate(credentials,columns)
+                    cur.execute('SELECT count(*),count(category) FROM example')
+                    self.assertEqual(cur.fetchone(),(2,0))
                 self.assertEqual(result['status'],'backup-restored-and-verified')
                 self.assertEqual(result['tablesVerified'],1)
                 self.assertFalse(result['databaseModified'])
