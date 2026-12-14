@@ -21,6 +21,15 @@ from production_bootstrap import static_launcher
 
 
 class OperationsTests(unittest.TestCase):
+    def test_generated_workbook_backups_are_ignored_but_live_template_is_monitored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);modules=root/'backend/modules';modules.mkdir(parents=True)
+            (modules/'ktov4b.xlsx').write_bytes(b'live template')
+            before=inventory(root)
+            (modules/'backups').mkdir();(modules/'backups/ktov4b_backup.xlsx').write_bytes(b'generated copy')
+            self.assertEqual(compare(before,inventory(root)),[])
+            (modules/'ktov4b.xlsx').write_bytes(b'changed live template')
+            self.assertEqual([v['file'] for v in compare(before,inventory(root))],['backend/modules/ktov4b.xlsx'])
     def test_health_uses_signed_session_instead_of_unauthenticated_healthz(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);(root/'deploy-cicd').mkdir();(root/'deploy-cicd/health-auth.json').write_text(json.dumps({'password':'synthetic'}))

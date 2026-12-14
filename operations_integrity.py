@@ -19,6 +19,7 @@ def inventory(runtime,secrets=()):
         relative=Path(parent).relative_to(root)
         dirs[:]=[d for d in dirs if d not in SKIP and not d.startswith('.') and
                  (relative!=Path('.') or d in CODE_ROOTS) and
+                 not (relative.as_posix()=='backend/modules' and d=='backups') and
                  not (relative.parts and relative.parts[0]=='backend' and d in RUNTIME_SKIP) and
                  not (Path(parent)/d).is_symlink() and not getattr((Path(parent)/d).lstat(),'st_file_attributes',0)&0x400]
         for name in files:

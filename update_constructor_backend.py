@@ -16,7 +16,7 @@ from production_frontend_patch import apply,replace_json
 from production_watchdog import save,health
 from production_bootstrap import terminate_owned
 from operations_integrity import inventory,compare,control_inventory
-from operations_mail import settings,Outbox
+from operations_mail import settings,Outbox,redact
 
 
 def update(root,kit):
@@ -51,8 +51,17 @@ def update(root,kit):
         values=settings(cfg['source']);secrets=[v for k,v in values.items() if any(s in k for s in ('PASSWORD','TOKEN','SECRET','KEY'))]
         baseline=json.loads((ops/'integrity-baseline.json').read_text(encoding='utf-8-sig'))
         for entry in baseline.values():
+            if not entry.get('control'):
+                entry['files']={n:v for n,v in entry['files'].items() if not n.startswith('backend/modules/backups/')}
             reader=control_inventory if entry.get('control') else inventory
             if compare(entry['files'],reader(entry['root'],secrets)):raise ValueError('Manual changes require review')
+        # Upgrade only the reviewed monitor helper after its old hash was checked.
+        integrity_target=ops/'operations_integrity.py'
+        shutil.copyfile(integrity_target,ops/('integrity-before-'+identity+'.bak'))
+        shutil.copyfile(kit/'operations_integrity.py',integrity_target)
+        data=integrity_target.read_bytes()
+        baseline['supervisor']['files']['operations_integrity.py']={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'text':redact(data.decode('utf-8'),secrets)}
+        save(ops/'integrity-baseline.json',baseline)
         changed=[n for n,h in manifest['files'].items() if not n.startswith('build/') and digest(runtime/n)!=h]
         if changed!=['backend/modules/department_inputs.py']:raise ValueError('Unexpected non-frontend changes; rollout blocked')
         control('inspect')
