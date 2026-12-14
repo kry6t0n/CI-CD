@@ -14,12 +14,21 @@ from unittest.mock import patch,MagicMock
 from operations_mail import Outbox,deliver,redact,alert_from_report
 from operations_integrity import inventory,compare
 from production_watchdog import Supervisor
+from production_watchdog import health
 from production_frontend_patch import apply as patch_frontend
 from install_production_operations import install
 from production_bootstrap import static_launcher
 
 
 class OperationsTests(unittest.TestCase):
+    def test_health_uses_signed_session_instead_of_unauthenticated_healthz(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);(root/'deploy-cicd').mkdir();(root/'deploy-cicd/health-auth.json').write_text(json.dumps({'password':'synthetic'}))
+            responses=[(200,{'commit':'fixture'},{}),(200,{'success':True,'user':{'access_token':'signed-test'}},{}),(200,{}, {})]
+            with patch('production_watchdog.call',side_effect=responses) as request:
+                self.assertTrue(health('fixture',runtime=root))
+                self.assertEqual(request.call_args.kwargs['token'],'signed-test')
+                self.assertNotIn('/healthz',str(request.call_args_list))
     def test_frontend_health_failure_restores_original_pointer(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);runtime=root/'runtime';control=runtime/'deploy-cicd';control.mkdir(parents=True)
@@ -112,7 +121,7 @@ class OperationsTests(unittest.TestCase):
     def test_busy_unhealthy_ports_are_not_killed_or_restarted(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);ops=root/'operations';ops.mkdir()
-            (root/'active-production.json').write_text(json.dumps({'activeCommit':'fixture'}))
+            (root/'active-production.json').write_text(json.dumps({'activeCommit':'fixture','activeRuntime':folder}))
             (ops/'integrity-baseline.json').write_text('{}')
             monitor=Supervisor({'root':folder,'source':folder,'recipient':'receiver@example.test'})
             monitor.unhealthy_since=0

@@ -40,7 +40,13 @@ def probe_excel(folder):
         target=folder/'probe.xlsx';book.save(str(target));book.close();book=app.books.open(str(target))
         if book.sheets[0].range('A1').value!=323:raise ValueError('Excel reopen mismatch')
         result.update(status='excel-background-probe-passed',excelVersion=str(app.version))
-    except Exception as error:result['errorType']=type(error).__name__
+    except Exception as error:
+        result['errorType']=type(error).__name__
+        if hasattr(error,'hresult'):result['hresult']=hex(error.hresult & 0xffffffff)
+        info=getattr(error,'excepinfo',None)
+        if info:
+            result['comSource']=str(info[1] or '')[:200]
+            result['comDescription']=str(info[2] or '')[:1200]
     finally:
         if pid and pid not in before:
             try:
@@ -70,10 +76,13 @@ def health(commit,startup=False,runtime=None):
     try:
         status,value,_=call(3000,'/__release',timeout=4)
         if status!=200 or not isinstance(value,dict) or value.get('commit')!=commit:return False
-        if startup:
+        if runtime:
             password=json.loads((Path(runtime)/'deploy-cicd/health-auth.json').read_text())['password']
             status,auth,_=call(3000,'/__backend/auth/login',{'username':'admin','password':password},timeout=5)
-            return status==200 and isinstance(auth,dict) and bool(auth.get('success'))
+            if status!=200 or not isinstance(auth,dict) or not auth.get('success'):return False
+            if startup:return True
+            token=auth.get('user',{}).get('access_token')
+            return bool(token) and call(3000,'/__backend/api/hangar-chat/rooms',token=token,timeout=5)[0]==200
         return call(987,'/healthz',timeout=4)[0]==200
     except (OSError,ValueError,KeyError):return False
 
@@ -166,9 +175,21 @@ class Supervisor:
         path=self.ops/'config.json'
         if path.exists():self.cfg=json.loads(path.read_text(encoding='utf-8-sig'))
         active=json.loads((self.root/'active-production.json').read_text(encoding='utf-8'))
+        request=self.ops/'diagnostic-request.json'
+        if request.exists():
+            request.unlink()
+            folder=self.ops/('excel-diagnostic-'+uuid4().hex)
+            try:
+                subprocess.run([self.cfg['python'],str(self.ops/'production_watchdog.py'),'--probe-excel',str(folder)],timeout=90,capture_output=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                diagnostic=json.loads((folder/'excel-probe-report.json').read_text(encoding='utf-8'))
+            except Exception as error:diagnostic={'status':'probe-incomplete','errorType':type(error).__name__}
+            finally:
+                from owned_excel import cleanup
+                cleanup(folder)
+            save(self.ops/'excel-diagnostic-report.json',diagnostic)
         clean=self.drift();self.reports()
         if not self.maintenance():
-            if health(active.get('frontendCommit',active['activeCommit'])):self.unhealthy_since=None
+            if health(active.get('frontendCommit',active['activeCommit']),runtime=active['activeRuntime']):self.unhealthy_since=None
             else:
                 if self.unhealthy_since is None:self.unhealthy_since=time.monotonic()
                 elapsed=time.monotonic()-self.unhealthy_since
@@ -179,7 +200,7 @@ class Supervisor:
                         'Сайт или backend не отвечает ожидаемой версией. Порты заняты; чужие и текущие процессы автоматически не завершаются.')
         mail=self.outbox.flush(self.cfg['source'],self.cfg['recipient'])
         save(self.state_path,self.state)
-        save(self.ops/'operations-status.json',{'timeMoscow':now(),'status':'monitoring','siteHealthy':health(active.get('frontendCommit',active['activeCommit'])),
+        save(self.ops/'operations-status.json',{'timeMoscow':now(),'status':'monitoring','siteHealthy':health(active.get('frontendCommit',active['activeCommit']),runtime=active['activeRuntime']),
              'integrityClean':clean,'activeCommit':active['activeCommit'],'mail':mail,'processId':os.getpid()})
 
 

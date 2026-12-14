@@ -19,7 +19,7 @@ def verify(root):
     for p in ops.glob('excel-startup-*/excel-probe-report.json'):
         value=json.loads(p.read_text(encoding='utf-8'))
         if value.get('status')=='excel-background-probe-passed' and datetime.fromisoformat(value['timeMoscow'])>=boot:probes.append(value)
-    healthy=health(active.get('frontendCommit',active['activeCommit']))
+    healthy=health(active.get('frontendCommit',active['activeCommit']),runtime=active['activeRuntime'])
     rebooted=boot>datetime.fromisoformat(cfg['installedAt'])
     passed=rebooted and fresh and healthy and bool(probes) and task['startupTrigger'] and task['taskState']=='Running'
     return {'status':'post-reboot-verified' if passed else 'post-reboot-check-incomplete','timeMoscow':now(),
