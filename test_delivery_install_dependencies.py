@@ -35,7 +35,7 @@ class InstallerDependencyTests(unittest.TestCase):
             self.assertIn('columns',[arg.arg for arg in function.args.args])
             worker=(ops/'update_constructor_backend.py').read_text(encoding='utf-8')
             self.assertIn('columns=columns',worker)
-            baseline=json.loads((ops/'integrity-baseline.json').read_text())
+            baseline=json.loads((ops/'integrity-baseline.json').read_text(encoding='utf-8'))
             self.assertEqual(baseline['supervisor']['files']['verify_database_backup.py']['sha256'],hashlib.sha256(installed).hexdigest())
             backups=list(ops.glob('agent-before-*/verify_database_backup.py'))
             self.assertEqual(len(backups),1)
