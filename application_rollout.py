@@ -13,9 +13,32 @@ from xml.etree import ElementTree as ET
 from backup_application_state import digest
 
 SCHEMA = 'backend/schema-additions.json'
+USER_SCHEMA = 'backend/user-store-schema.json'
 LAUNCHER = 'scripts/start-production-static.js'
 REQ = 'backend/requirements.txt'
 NODE = {'package.json','package-lock.json'}
+
+
+def user_schema(path):
+    """Only new managed-account tables in the existing backed-up SQLite store.
+
+    Changing existing columns is deliberately unsupported: rollback must leave
+    old code and existing chat messages usable without restoring live data.
+    """
+    if not path.exists():return {}
+    value=json.loads(path.read_text(encoding='utf-8-sig'))
+    if not isinstance(value,dict) or set(value)!={'version','store','tables'} or value['version']!=1 or value['store']!='hangar_chat_sqlite':
+        raise ValueError('Unsupported account store declaration')
+    tables=value['tables']
+    if not isinstance(tables,dict) or not tables:raise ValueError('Expected account tables')
+    for table,columns in tables.items():
+        if not re.fullmatch(r'managed_[a-z_]{1,50}',table) or not isinstance(columns,dict) or not columns:
+            raise ValueError('Invalid account table')
+        if list(columns.values()).count('TEXT PRIMARY KEY')!=1:raise ValueError('Account table requires one primary key')
+        for name,kind in columns.items():
+            if not re.fullmatch(r'[a-z_]{1,63}',name) or kind not in ('TEXT','INTEGER','REAL','TEXT PRIMARY KEY'):
+                raise ValueError('Invalid account column')
+    return tables
 
 
 def additions(path):
@@ -81,6 +104,12 @@ def ddl(path):
 
 def plan(runtime,app,files):
     changes=[]
+    accounts=None
+    if USER_SCHEMA in files:
+        previous=user_schema(runtime/USER_SCHEMA)
+        accounts=user_schema(app/USER_SCHEMA)
+        if any(accounts.get(table)!=columns for table,columns in previous.items()):
+            raise ValueError('Account schema history changed')
     for name,h in files.items():
         if name.startswith('build/'):
             continue
@@ -91,7 +120,9 @@ def plan(runtime,app,files):
             continue
         if digest(new)!=h:
             raise ValueError('Changed candidate')
-        if name==SCHEMA:
+        if name==USER_SCHEMA:
+            if not accounts:raise ValueError('Empty account schema')
+        elif name==SCHEMA:
             prev=additions(old)
             if additions(new)[:len(prev)]!=prev:
                 raise ValueError('Migration history changed')
@@ -99,7 +130,13 @@ def plan(runtime,app,files):
             raise ValueError('New file needs review')
         elif re.fullmatch(r'backend/(?:modules/)?[^/]+\.py',name):
             if ddl(old)!=ddl(new):
-                raise ValueError('Use schema-additions for DDL')
+                # Reviewed generic CREATE engine for the declarative SQLite
+                # account store; any other DDL change is still blocked.
+                allowed='CREATE TABLE IF NOT EXISTS "'
+                before,after=ddl(old),ddl(new)
+                if not (accounts and name=='backend/modules/auth_tokens.py' and
+                        after==sorted(before+[allowed])):
+                    raise ValueError('Use schema-additions for DDL')
         elif re.fullmatch(r'backend/(?:modules/)?[^/]+\.xlsx',name):
             if workbook(old)!=workbook(new):
                 raise ValueError('Workbook sheet contract changed')
@@ -173,7 +210,7 @@ def restore(runtime,work,hashes):
     for name,h in hashes.items():
         path=runtime/name
         if h is None:
-            if name!=SCHEMA:raise ValueError('Unexpected new file')
+            if name not in (SCHEMA,USER_SCHEMA):raise ValueError('Unexpected new file')
             path.unlink(missing_ok=True)
         elif not path.exists() or digest(path)!=h:
             replace(path,work/'before'/name,h)

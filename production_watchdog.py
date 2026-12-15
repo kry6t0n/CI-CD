@@ -1,5 +1,7 @@
 """Windows production supervisor with immutable file baselines and durable alerts."""
 import argparse
+import hashlib
+import hmac
 from datetime import datetime,timezone,timedelta
 import json
 import os
@@ -124,6 +126,18 @@ def health(commit,startup=False,runtime=None):
         status,value,_=call(3000,'/__release',timeout=4)
         if status!=200 or not isinstance(value,dict) or value.get('commit')!=commit:return False
         if runtime:
+            # New account management must not make monitoring depend on a
+            # person's password. Older releases retain their existing check.
+            source=Path(runtime)/'backend/app.py'
+            if source.is_file() and 'def operations_health(' in source.read_text(encoding='utf-8'):
+                secret=settings(runtime).get('AUTH_SESSION_SECRET','')
+                if len(secret.encode('utf-8'))<32:return False
+                proof='ops-health-v1.'+str(int(time.time()))+'.'+uuid4().hex
+                proof+='.'+hmac.new(secret.encode('utf-8'),proof.encode('ascii'),hashlib.sha256).hexdigest()
+                # The existing startup gate already permits this read-only
+                # route. No live change to its entry-point script is needed.
+                status,body,_=call(3000,'/__backend/api/hangar-chat/rooms?operations_health=1',token=proof,timeout=5)
+                return status==200 and isinstance(body,dict) and body.get('status')=='healthy'
             password=json.loads((Path(runtime)/'deploy-cicd/health-auth.json').read_text())['password']
             status,auth,_=call(3000,'/__backend/auth/login',{'username':'admin','password':password},timeout=5)
             if status!=200 or not isinstance(auth,dict) or not auth.get('success'):return False

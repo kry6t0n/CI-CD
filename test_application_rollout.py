@@ -68,3 +68,30 @@ class RolloutTests(unittest.TestCase):
         self.change('backend/modules/first.py',b'x=1',b'x=2')
         (self.app/'backend/modules/first.py').write_bytes(b'x=3')
         with self.assertRaises(ValueError):self.plan()
+
+    def test_account_schema_is_additive_and_rollback_removes_only_new_manifest(self):
+        schema={'version':1,'store':'hangar_chat_sqlite','tables':{'managed_users':{'username':'TEXT PRIMARY KEY','name':'TEXT'}}}
+        self.change(rollout.USER_SCHEMA,None,json.dumps(schema).encode())
+        self.change('backend/modules/auth_tokens.py',b'x=1',b'sql=\'CREATE TABLE IF NOT EXISTS "\'')
+        names=self.plan()
+        hashes=rollout.snapshot(self.live,self.work,names)
+        for name in names:rollout.replace(self.live/name,self.app/name,self.files[name])
+        rollout.restore(self.live,self.work,hashes)
+        self.assertFalse((self.live/rollout.USER_SCHEMA).exists())
+        self.assertEqual((self.live/'backend/modules/auth_tokens.py').read_bytes(),b'x=1')
+
+    def test_account_schema_cannot_modify_chat_tables_or_existing_columns(self):
+        schema={'version':1,'store':'hangar_chat_sqlite','tables':{'messages':{'id':'TEXT PRIMARY KEY'}}}
+        self.change(rollout.USER_SCHEMA,None,json.dumps(schema).encode())
+        with self.assertRaises(ValueError):self.plan()
+        schema['tables']={'managed_users':{'username':'TEXT PRIMARY KEY','name':'TEXT'}}
+        old=json.dumps(schema).encode()
+        schema['tables']['managed_users']['name']='INTEGER'
+        self.change(rollout.USER_SCHEMA,old,json.dumps(schema).encode())
+        with self.assertRaises(ValueError):self.plan()
+
+    def test_account_manifest_does_not_authorize_unrelated_ddl(self):
+        schema={'version':1,'store':'hangar_chat_sqlite','tables':{'managed_users':{'username':'TEXT PRIMARY KEY'}}}
+        self.change(rollout.USER_SCHEMA,None,json.dumps(schema).encode())
+        self.change('backend/app.py',b'x=1',b'sql="DROP TABLE managed_users"')
+        with self.assertRaises(ValueError):self.plan()
