@@ -26,6 +26,13 @@ def update(root,kit,request=None):
     active=json.loads((root/'active-production.json').read_text(encoding='utf-8-sig'))
     runtime=Path(active['activeRuntime']);before=json.loads((runtime/'deploy-cicd/frontend.json').read_text(encoding='utf-8-sig'))
     identity=uuid4().hex;report={'status':'update-blocked','attemptId':identity,'previousCommit':active['activeCommit'],'productionDataRestored':False}
+    if request is not None:
+        report.update(requestRunId=request['runId'],requestMode=request['mode'])
+    checkpoint=ops/'constructor-checkpoint.json'
+    def checkpoint_phase(phase):
+        if request is not None:
+            save(checkpoint,{'runId':request['runId'],'commit':request['commit'],'mode':request['mode'],
+                            'phase':phase,'attemptId':identity,'runtime':str(runtime),'fileBackup':str(work) if work else None})
     target=ops/'constructor-update-report.json';process=None;stopped=False;monitor_stopped=False;work=None;paused=False;maintenance=False
     def control(action):
         return subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(kit/'backend_process_control.ps1'),'-Runtime',str(runtime),'-OperationsDir',str(ops),'-Action',action],check=True,capture_output=True,timeout=90)
@@ -40,6 +47,7 @@ def update(root,kit,request=None):
             time.sleep(1)
         return False
     try:
+        checkpoint_phase('verification')
         print('Verifying successful GitHub release; current application stays running.',flush=True)
         staged_result=stage(root,{'repository':delivery['repository'],'branch':delivery['branch']})
         if staged_result['status'] not in ('already-staged','artifact-staged'):raise ValueError('Successful release required')
@@ -103,6 +111,7 @@ def update(root,kit,request=None):
         save(work/'templates.json',[n for n in changed if n.endswith('.xlsx')])
         report['fileBackup']=str(work)
         save(work/'before.json',{'active':active,'pointer':before,'baseline':baseline})
+        checkpoint_phase('prepared')
         print('Checking both workbook copies through native Excel; working data is not used.',flush=True)
         result=subprocess.run([python,'-X','utf8',str(kit/'native_constructor_gate.py'),'--application',str(staged/'application'),'--workspace',str(work)],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=180)
         if result.returncode:
@@ -133,7 +142,8 @@ def update(root,kit,request=None):
             if digest(ops/'integrity-baseline.json')!=proof['baseline']:raise ValueError('Baseline changed')
             for n,h in hashes.items():
                 if h and digest(work/'before'/n)!=h:raise ValueError('Invalid file backup')
-        save(ops/'maintenance.json',{'expires':time.time()+600})
+        checkpoint_phase('cutover')
+        save(ops/'maintenance.json',{'expires':time.time()+600,'attemptId':identity})
         maintenance=True
         if request is None:control('monitor-stop');monitor_stopped=True
         save(runtime/'deploy-cicd/frontend.json',{**before,'paused':True});paused=True
@@ -182,13 +192,20 @@ def update(root,kit,request=None):
                 replace_json(root/'active-production.json',{**active,'processId':process.pid})
                 Outbox(ops).enqueue('rollback',identity,'Обновление КТО не прошло. Прежний backend и интерфейс восстановлены. БД не откатывалась.')
             else:report['status']='rollback-start-failed'
-        elif paused:replace_json(runtime/'deploy-cicd/frontend.json',before)
+        elif paused:
+            replace_json(runtime/'deploy-cicd/frontend.json',before)
+            paused=False
         Outbox(ops).enqueue('update-failed',identity,json.dumps(report,ensure_ascii=False))
     finally:
         if maintenance:(ops/'maintenance.json').unlink(missing_ok=True)
         if monitor_stopped:control('monitor-start')
         if request is None:report['mail']=Outbox(ops).flush(cfg['source'],cfg['recipient'])
+        report['finished']=True
+        report['safeTerminal']=(not stopped and not paused) or report['status'] in (
+            'application-production-updated','constructor-production-updated',
+            'application-production-rolled-back','constructor-production-rolled-back')
         save(target,report)
+        checkpoint_phase('complete' if report['safeTerminal'] else 'cutover')
         if request is None:
             tools=json.loads((root/'tools.json').read_text(encoding='utf-8-sig'))
             try:

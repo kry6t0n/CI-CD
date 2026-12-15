@@ -13,7 +13,7 @@ from production_watchdog import save
 from stage_novotent_release import run_gh
 
 
-def install(root,repo):
+def install(root,repo,automatic=False):
     if not re.fullmatch(r'[\w.-]+/[\w.-]+',repo):raise ValueError('Invalid repository')
     root=Path(root);ops=root/'operations';source=Path(__file__).resolve().parent
     cfg=json.loads((ops/'config.json').read_text(encoding='utf-8-sig'))
@@ -22,7 +22,9 @@ def install(root,repo):
     metadata=json.loads(run_gh(gh,['api','repos/'+repo]))
     if not metadata.get('private'):raise ValueError('Delivery must use the private application repository')
     baselinepath=ops/'integrity-baseline.json';baseline=json.loads(baselinepath.read_text(encoding='utf-8'))
-    names=('github_delivery.py','production_watchdog.py','production_frontend_patch.py','stage_novotent_release.py','novotent_release.py')
+    names=('github_delivery.py','production_watchdog.py','production_frontend_patch.py','stage_novotent_release.py','novotent_release.py',
+           'constructor_worker.py','constructor_recovery.py','operations_retention.py','update_constructor_backend.py',
+           'application_rollout.py','backend_process_control.ps1','register_constructor_task.ps1')
     backup=ops/('agent-before-'+uuid4().hex);backup.mkdir()
     for name in names:
         destination=ops/name
@@ -34,14 +36,17 @@ def install(root,repo):
         shutil.copyfile(source/name,ops/name);data=(ops/name).read_bytes()
         baseline['supervisor']['files'][name]={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'text':redact(data.decode('utf-8'))}
     save(baselinepath,baseline)
-    save(ops/'delivery-config.json',{'repository':repo,'branch':'modification_1','source':cfg['source'],
+    save(ops/'delivery-config.json',{'repository':repo,'branch':'master' if automatic else 'modification_1','source':cfg['source'],
+        'automaticApplicationUpdates':automatic,
         'allowedActors':sorted({user,repo.split('/')[0]}),'acceptAfter':datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')})
     subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(source/'repair_operations_task.ps1'),'-OperationsDir',str(ops)],check=True,capture_output=True,timeout=30)
+    if automatic:
+        subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(ops/'register_constructor_task.ps1'),'-OperationsDir',str(ops)],check=True,capture_output=True,timeout=40)
     active=json.loads((root/'active-production.json').read_text())
     run_gh(gh,['api','repos/'+repo+'/statuses/'+active.get('frontendCommit',active['activeCommit']),'--method','POST','-f','state=success',
-        '-f','context=vm-delivery/agent','-f','description=Delivery agent installed; explicit GitHub requests only'])
+        '-f','context=vm-delivery/agent','-f','description=Automatic master delivery enabled' if automatic else 'description=Delivery agent installed; explicit GitHub requests only'])
     print('DELIVERY_AGENT_INSTALLED. Status is visible in GitHub; production application was not restarted.')
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--root',type=Path,required=True);p.add_argument('--repository',required=True);a=p.parse_args();install(a.root,a.repository)
+    p=argparse.ArgumentParser();p.add_argument('--root',type=Path,required=True);p.add_argument('--repository',required=True);p.add_argument('--automatic',action='store_true');a=p.parse_args();install(a.root,a.repository,a.automatic)

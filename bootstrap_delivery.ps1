@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Revision,[Parameter(Mandatory=$true)][string]$Repository,[string]$Root='C:\NovotentDeploy')
+param([Parameter(Mandatory=$true)][string]$Revision,[Parameter(Mandatory=$true)][string]$Repository,[string]$Root='C:\NovotentDeploy',[switch]$Automatic)
 $ErrorActionPreference='Stop'
 foreach($name in 'constructor-running.json','constructor-pending.json','maintenance.json'){
  if(Test-Path -LiteralPath (Join-Path $Root "operations/$name")){throw 'Review pending deployment before upgrading the agent'}
@@ -15,7 +15,10 @@ $zip=Join-Path $parent 'source.zip'
 Invoke-WebRequest -UseBasicParsing -Uri ('https://codeload.github.com/kry6t0n/CI-CD/zip/'+$Revision) -OutFile $zip
 Expand-Archive -LiteralPath $zip -DestinationPath $parent
 $source=Join-Path $parent ('CI-CD-'+$Revision)
-& $cfg.python (Join-Path $source 'install_delivery_agent.py') --root $Root --repository $Repository
+$arguments=@((Join-Path $source 'install_delivery_agent.py'),'--root',$Root,'--repository',$Repository)
+if($Automatic){$arguments+='--automatic'}
+& $cfg.python @arguments
 if($LASTEXITCODE -ne 0){throw 'Delivery setup failed; existing application remains running'}
+if($Automatic){Write-Output 'AUTOMATIC_MASTER_AGENT_INSTALLED. Excel worker is managed by Task Scheduler in the logged-on Windows session.';return}
 & $cfg.python (Join-Path $source 'constructor_worker.py') --root $Root
 if($LASTEXITCODE -ne 0){throw 'Interactive Excel worker stopped'}

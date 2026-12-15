@@ -245,6 +245,16 @@ class Supervisor:
                 cleanup(folder)
             save(self.ops/'excel-diagnostic-report.json',diagnostic)
         clean=self.drift();self.reports()
+        if time.time() >= self.state.get('nextRetention', 0):
+            try:
+                from operations_retention import cleanup
+                result = cleanup(self.root)
+                save(self.ops/'retention-report.json', result)
+                self.state['nextRetention'] = time.time() + (300 if result['status']=='retention-deferred' else 21600)
+            except Exception as error:
+                self.state['nextRetention'] = time.time()+3600
+                self.event('update-failed','retention-'+str(int(time.time()//86400)),
+                           'Не удалось проверить старые резервные копии. Копии сохранены. Ошибка: '+type(error).__name__)
         if not self.maintenance():
             if health(active.get('frontendCommit',active['activeCommit']),runtime=active['activeRuntime']):self.unhealthy_since=None
             else:
