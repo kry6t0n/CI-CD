@@ -131,6 +131,10 @@ def health(commit,startup=False,runtime=None):
             source=Path(runtime)/'backend/app.py'
             if source.is_file() and 'def operations_health(' in source.read_text(encoding='utf-8'):
                 secret=settings(runtime).get('AUTH_SESSION_SECRET','')
+                if not secret:
+                    # The stock Windows launcher persists a generated key here
+                    # when no explicit key is configured in environment files.
+                    secret=(Path(runtime)/'.calc-audit/windows-session-secret').read_text(encoding='utf-8').strip()
                 if len(secret.encode('utf-8'))<32:return False
                 proof='ops-health-v1.'+str(int(time.time()))+'.'+uuid4().hex
                 proof+='.'+hmac.new(secret.encode('utf-8'),proof.encode('ascii'),hashlib.sha256).hexdigest()
