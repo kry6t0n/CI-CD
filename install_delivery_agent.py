@@ -45,6 +45,8 @@ def install(root,repo,automatic=False):
     active=json.loads((root/'active-production.json').read_text())
     run_gh(gh,['api','repos/'+repo+'/statuses/'+active.get('frontendCommit',active['activeCommit']),'--method','POST','-f','state=success',
         '-f','context=vm-delivery/agent','-f','description=Automatic master delivery enabled' if automatic else 'description=Delivery agent installed; explicit GitHub requests only'])
+    if automatic:
+        run_gh(gh,['workflow','run','release.yml','--repo',repo,'--ref','master','-f','delivery=check'])
     print('DELIVERY_AGENT_INSTALLED. Status is visible in GitHub; production application was not restarted.')
 
 
