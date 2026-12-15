@@ -33,7 +33,7 @@ jobs:
       - name: Verify served version, same-origin API and switching
         run: node --test test_novotent_gateway.cjs
       - name: Verify explicit GitHub delivery and frontend rollback
-        run: python -m unittest -v test_github_delivery test_application_rollout test_automatic_delivery test_operations_retention test_constructor_recovery test_delivery_install
+        run: python -m unittest -v test_github_delivery test_application_rollout test_automatic_delivery test_operations_retention test_constructor_recovery test_delivery_install test_audit_vm_storage
       - name: Verify designer Docker release identity and checksums
         run: python -m unittest -v test_designer_release
       - name: Test release, verified backups, rollback and notification outbox
