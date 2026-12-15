@@ -11,7 +11,7 @@ from operations_retention import cleanup
 
 class RetentionTests(unittest.TestCase):
     def fixture(self, folder):
-        root = Path(folder)
+        root = Path(folder).resolve()
         (root / 'operations').mkdir()
         (root / 'active-production.json').write_text('{}')
         for i in range(5):
