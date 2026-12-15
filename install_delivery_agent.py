@@ -24,7 +24,8 @@ def install(root,repo,automatic=False):
     baselinepath=ops/'integrity-baseline.json';baseline=json.loads(baselinepath.read_text(encoding='utf-8'))
     names=('github_delivery.py','production_watchdog.py','production_frontend_patch.py','stage_novotent_release.py','novotent_release.py',
            'constructor_worker.py','constructor_recovery.py','operations_retention.py','update_constructor_backend.py',
-           'application_rollout.py','native_constructor_gate.py','backend_process_control.ps1','register_constructor_task.ps1')
+           'application_rollout.py','native_constructor_gate.py','verify_database_backup.py',
+           'backend_process_control.ps1','register_constructor_task.ps1')
     backup=ops/('agent-before-'+uuid4().hex);backup.mkdir()
     for name in names:
         destination=ops/name
