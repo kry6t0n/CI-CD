@@ -15,9 +15,11 @@ from production_watchdog import health,save
 
 
 def status(gh,repo,sha,run,state,description):
+    source_build = str(run).isdigit() and int(run) == int(sha[:12],16)
+    target = 'https://github.com/'+repo+('/commit/'+sha if source_build else '/actions/runs/'+str(run))
     run_gh(gh,['api','repos/'+repo+'/statuses/'+sha,'--method','POST','-f','state='+state,
         '-f','context=vm-delivery/'+str(run),'-f','description='+description[:130],
-        '-f','target_url=https://github.com/'+repo+'/actions/runs/'+str(run)])
+        '-f','target_url='+target])
 
 
 def execute(root,request,cfg):
@@ -165,6 +167,8 @@ def automatic(root,ops,state,gh,cfg):
             return True
         metadata=json.loads(run_gh(gh,['api','repos/'+repo+'/commits/'+head]))
         author=(metadata.get('committer') or {}).get('login')
+        if author == 'web-flow' and metadata.get('commit',{}).get('verification',{}).get('verified'):
+            author=(metadata.get('author') or {}).get('login')
         if str(author).casefold() not in {name.casefold() for name in cfg['allowedActors']}:
             state['runs'][identity]={'status':'unapproved-source-author'}
             save(ops/'delivery-state.json',state)

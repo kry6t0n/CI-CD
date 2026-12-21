@@ -16,7 +16,7 @@ class SourceAutomaticTests(unittest.TestCase):
             cfg={'automaticApplicationUpdates':True,'buildProvider':'windows-source',
                  'repository':'example/private','branch':'master','allowedActors':['owner']}
             state={'runs':{}}
-            replies=[{'object':{'sha':'b'*40}},{'committer':{'login':'owner'}},{'status':'ahead'}]
+            replies=[{'object':{'sha':'b'*40}},{'committer':{'login':'web-flow'},'author':{'login':'owner'},'commit':{'verification':{'verified':True}}},{'status':'ahead'}]
             with patch('github_delivery.run_gh',side_effect=[json.dumps(r) for r in replies]) as gh, patch('github_delivery.status'):
                 self.assertTrue(automatic(root,ops,state,'gh',cfg))
             self.assertTrue(all('/actions/' not in str(c) for c in gh.call_args_list))

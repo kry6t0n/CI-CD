@@ -1,5 +1,6 @@
 """Build a GitHub commit locally; no Actions API or production mutations."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -13,6 +14,7 @@ from stage_novotent_release import real_directory, digest_tree, run_gh
 
 
 def source_stage(root, config):
+    print('Source delivery: reading master from GitHub', flush=True)
     root = real_directory(root)
     ops = root / 'operations'
     tools = json.loads((root / 'tools.json').read_text(encoding='utf-8-sig'))
@@ -29,9 +31,13 @@ def source_stage(root, config):
     real_directory(incoming)
     destination = incoming / f'run-{run_id}-artifact-0-{commit[:12]}'
     report = {'runId': run_id, 'artifactId': 0, 'commit': commit}
+    receipt_path = ops / 'source-build-receipts.json'
+    receipts = json.loads(receipt_path.read_text(encoding='utf-8')) if receipt_path.exists() else {}
     if destination.exists():
         manifest = json.loads((destination / 'release-manifest.json').read_text(encoding='utf-8'))
-        if manifest['commit'] != commit or digest_tree(destination / 'application') != manifest['files']:
+        manifest_hash = hashlib.sha256((destination / 'release-manifest.json').read_bytes()).hexdigest()
+        if (receipts.get(commit) != manifest_hash or manifest['commit'] != commit
+                or digest_tree(destination / 'application') != manifest['files']):
             raise ValueError('Local source package changed')
         return {**report, 'status': 'already-staged'}
     if shutil.disk_usage(root).free < 4 * 1024**3:
@@ -40,8 +46,9 @@ def source_stage(root, config):
         'PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'APPDATA',
         'LOCALAPPDATA', 'USERPROFILE', 'HOME', 'GH_CONFIG_DIR')}
     env['PATH'] = str(Path(runtime['node']).parent) + os.pathsep + env.get('PATH', '')
-    with tempfile.TemporaryDirectory(prefix='.source-build-', dir=incoming) as temporary:
+    with tempfile.TemporaryDirectory(prefix='source-build-', dir=incoming) as temporary:
         work = Path(temporary)
+        print('Source delivery: cloning isolated checkout', flush=True)
         checkout = work / 'checkout'
         subprocess.run([tools['gh'], 'repo', 'clone', repo, str(checkout), '--', '-c', 'core.autocrlf=false', '--no-checkout'],
                        env=env, capture_output=True, check=True, timeout=300)
@@ -58,10 +65,10 @@ def source_stage(root, config):
         previous_path = os.environ.get('PATH', '')
         os.environ['PATH'] = env['PATH']
         try:
+            print('Source delivery: installing isolated dependencies', flush=True)
             subprocess.run(['npm.cmd', 'ci', '--no-audit', '--no-fund',
                             '--fetch-timeout=120000', '--fetch-retries=1'],
                            cwd=checkout, env=env, capture_output=True, check=True, timeout=600)
-            build_frontend(checkout, install=False)
         finally:
             os.environ['PATH'] = previous_path
         test_env = {**env, 'CI': 'true'}
@@ -71,10 +78,19 @@ def source_stage(root, config):
               '-s', 'backend/tests', '-p', 'test_*.py'], {**env, 'PYTHONIOENCODING': 'utf-8'}),
         ]
         for command, check_env in checks:
+            print('Source delivery: testing ' + ('frontend' if command[0] == 'npm.cmd' else 'backend'), flush=True)
             result = subprocess.run(command, cwd=checkout, env=check_env, capture_output=True, timeout=600)
             if result.returncode:
                 (root / 'source-build-failure.txt').write_bytes(result.stdout + result.stderr)
                 raise ValueError('Source tests failed; see source-build-failure.txt')
+        previous_path = os.environ.get('PATH', '')
+        os.environ['PATH'] = env['PATH']
+        try:
+            print('Source delivery: building frontend', flush=True)
+            build_frontend(checkout, install=False)
+        finally:
+            os.environ['PATH'] = previous_path
+        print('Source delivery: verifying and staging package', flush=True)
         artifact = work / 'release.zip'
         manifest = build(checkout, artifact)
         verify(artifact)
@@ -89,4 +105,7 @@ def source_stage(root, config):
         verify(artifact, app)
         (packaged / 'release-manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
         packaged.rename(destination)
+        receipts[commit] = hashlib.sha256((destination / 'release-manifest.json').read_bytes()).hexdigest()
+        from production_watchdog import save
+        save(receipt_path, receipts)
     return {**report, 'status': 'artifact-staged'}
