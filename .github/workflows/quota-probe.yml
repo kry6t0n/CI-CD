@@ -8,8 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Create harmless probe
-        run: printf 'Actions storage quota probe
-' > quota-probe.txt
+        run: echo storage-quota-probe > quota-probe.txt
       - uses: actions/upload-artifact@v4
         with:
           name: storage-quota-probe
