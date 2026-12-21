@@ -91,6 +91,10 @@ def source_stage(root, config):
                 try:
                     build_frontend(checkout, install=False, log=log)
                 except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                    log.write(f'\n{type(error).__name__}: {error.cmd!r}\n'.encode('utf-8'))
+                    output = getattr(error, 'output', None)
+                    if output:
+                        log.write(output.encode('utf-8') if isinstance(output, str) else output)
                     raise ValueError('Frontend build failed; see source-build-frontend.log') from error
         finally:
             os.environ['PATH'] = previous_path

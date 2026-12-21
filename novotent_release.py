@@ -14,7 +14,7 @@ def build_frontend(repo, install=True, log=None):
     # A release must never embed workstation REACT_APP_* variables or dotenv files.
     if any(p.name.startswith('.env') and p.name != '.env.example' for p in repo.iterdir()):
         raise ValueError('Build in a clean checkout without environment files')
-    commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True).strip()
+    commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True,stderr=subprocess.STDOUT,timeout=60).strip()
     env={k:v for k,v in os.environ.items() if k.upper() in
          ('PATH','SYSTEMROOT','WINDIR','TEMP','TMP','APPDATA','LOCALAPPDATA','USERPROFILE','HOME')}
     env.update(CI='false',GENERATE_SOURCEMAP='false',
