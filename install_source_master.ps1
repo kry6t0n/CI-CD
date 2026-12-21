@@ -43,7 +43,7 @@ try {
         $state.runs.PSObject.Properties.Remove($id)
         $tempState = Join-Path $backup 'state-next.json'
         [IO.File]::WriteAllText($tempState,($state | ConvertTo-Json -Depth 50),[Text.UTF8Encoding]::new($false))
-        [IO.File]::Replace($tempState,$statePath,$null)
+        [IO.File]::Replace($tempState,$statePath,(Join-Path $backup "state-before-replace.json"))
         Write-Output 'SOURCE_PREFLIGHT_RETRY_QUEUED_BY_MONITOR'
     }
     Write-Output 'SOURCE_MASTER_AGENT_INSTALLED'
