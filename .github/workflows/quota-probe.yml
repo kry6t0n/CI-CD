@@ -1,0 +1,17 @@
+name: Artifact quota probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create harmless probe
+        run: printf 'Actions storage quota probe
+' > quota-probe.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: storage-quota-probe
+          path: quota-probe.txt
+          retention-days: 1
