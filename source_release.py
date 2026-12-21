@@ -65,11 +65,16 @@ def source_stage(root, config):
         finally:
             os.environ['PATH'] = previous_path
         test_env = {**env, 'CI': 'true'}
-        subprocess.run(['npm.cmd', 'test', '--', '--watchAll=false', '--runInBand'],
-                       cwd=checkout, env=test_env, capture_output=True, check=True, timeout=600)
-        subprocess.run([runtime['python'], '-m', 'unittest', 'discover',
-                        '-s', 'backend/tests', '-p', 'test_*.py'],
-                       cwd=checkout, env=env, capture_output=True, check=True, timeout=600)
+        checks = [
+            (['npm.cmd', 'test', '--', '--watchAll=false', '--runInBand'], test_env),
+            ([runtime['python'], '-m', 'unittest', 'discover',
+              '-s', 'backend/tests', '-p', 'test_*.py'], {**env, 'PYTHONIOENCODING': 'utf-8'}),
+        ]
+        for command, check_env in checks:
+            result = subprocess.run(command, cwd=checkout, env=check_env, capture_output=True, timeout=600)
+            if result.returncode:
+                (root / 'source-build-failure.txt').write_bytes(result.stdout + result.stderr)
+                raise ValueError('Source tests failed; see source-build-failure.txt')
         artifact = work / 'release.zip'
         manifest = build(checkout, artifact)
         verify(artifact)
