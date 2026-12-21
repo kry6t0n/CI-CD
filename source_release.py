@@ -87,7 +87,11 @@ def source_stage(root, config):
         os.environ['PATH'] = env['PATH']
         try:
             print('Source delivery: building frontend', flush=True)
-            build_frontend(checkout, install=False)
+            with (root / 'source-build-frontend.log').open('wb') as log:
+                try:
+                    build_frontend(checkout, install=False, log=log)
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                    raise ValueError('Frontend build failed; see source-build-frontend.log') from error
         finally:
             os.environ['PATH'] = previous_path
         print('Source delivery: verifying and staging package', flush=True)

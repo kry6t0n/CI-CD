@@ -9,7 +9,7 @@ import subprocess
 import zipfile
 
 
-def build_frontend(repo, install=True):
+def build_frontend(repo, install=True, log=None):
     repo=Path(repo).resolve()
     # A release must never embed workstation REACT_APP_* variables or dotenv files.
     if any(p.name.startswith('.env') and p.name != '.env.example' for p in repo.iterdir()):
@@ -23,7 +23,8 @@ def build_frontend(repo, install=True):
                REACT_APP_LOCAL_COLLABORATION='1',REACT_APP_DATA_ENV='production')
     npm='npm.cmd' if os.name=='nt' else 'npm'
     if install: subprocess.run([npm,'ci'],cwd=repo,env=env,check=True)
-    subprocess.run([npm,'run','build'],cwd=repo,env=env,check=True)
+    subprocess.run([npm,'run','build'],cwd=repo,env=env,check=True,
+                   stdout=log,stderr=subprocess.STDOUT if log is not None else None,timeout=900)
     (repo/'build/release.json').write_text(json.dumps({'commit':commit,'apiPrefix':'/__backend'}))
 
 
