@@ -1,0 +1,87 @@
+"""Build a GitHub commit locally; no Actions API or production mutations."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import zipfile
+
+from novotent_release import build_frontend, build, verify
+from stage_novotent_release import real_directory, digest_tree, run_gh
+
+
+def source_stage(root, config):
+    root = real_directory(root)
+    ops = root / 'operations'
+    tools = json.loads((root / 'tools.json').read_text(encoding='utf-8-sig'))
+    runtime = json.loads((ops / 'config.json').read_text(encoding='utf-8-sig'))
+    repo, branch = config['repository'], config['branch']
+    if not re.fullmatch(r'[\w.-]+/[\w.-]+', repo) or branch != 'master':
+        raise ValueError('Unexpected source repository or branch')
+    commit = json.loads(run_gh(tools['gh'], ['api', f'repos/{repo}/git/ref/heads/{branch}']))['object']['sha']
+    if not re.fullmatch('[0-9a-f]{40}', commit):
+        raise ValueError('Invalid source revision')
+    run_id = int(commit[:12], 16)
+    incoming = root / 'incoming'
+    incoming.mkdir(exist_ok=True)
+    real_directory(incoming)
+    destination = incoming / f'run-{run_id}-artifact-0-{commit[:12]}'
+    report = {'runId': run_id, 'artifactId': 0, 'commit': commit}
+    if destination.exists():
+        manifest = json.loads((destination / 'release-manifest.json').read_text(encoding='utf-8'))
+        if manifest['commit'] != commit or digest_tree(destination / 'application') != manifest['files']:
+            raise ValueError('Local source package changed')
+        return {**report, 'status': 'already-staged'}
+    if shutil.disk_usage(root).free < 4 * 1024**3:
+        raise ValueError('Local build requires at least 4 GiB free')
+    env = {k: v for k, v in os.environ.items() if k.upper() in (
+        'PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'APPDATA',
+        'LOCALAPPDATA', 'USERPROFILE', 'HOME', 'GH_CONFIG_DIR')}
+    env['PATH'] = str(Path(runtime['node']).parent) + os.pathsep + env.get('PATH', '')
+    with tempfile.TemporaryDirectory(prefix='.source-build-', dir=incoming) as temporary:
+        work = Path(temporary)
+        checkout = work / 'checkout'
+        subprocess.run([tools['gh'], 'repo', 'clone', repo, str(checkout), '--', '-c', 'core.autocrlf=false', '--no-checkout'],
+                       env=env, capture_output=True, check=True, timeout=300)
+        subprocess.run(['git', '-C', str(checkout), 'checkout', '--detach', commit],
+                       env=env, capture_output=True, check=True, timeout=60)
+        tracked = subprocess.check_output(
+            ['git', '-C', str(checkout), 'ls-files', '-z'], env=env).decode().split('\0')
+        for name in tracked:
+            if name and (checkout / name).is_symlink():
+                raise ValueError('Source links forbidden')
+        for file in checkout.glob('.env*'):
+            if file.name != '.env.example':
+                file.unlink()
+        previous_path = os.environ.get('PATH', '')
+        os.environ['PATH'] = env['PATH']
+        try:
+            subprocess.run(['npm.cmd', 'ci', '--no-audit', '--no-fund',
+                            '--fetch-timeout=120000', '--fetch-retries=1'],
+                           cwd=checkout, env=env, capture_output=True, check=True, timeout=600)
+            build_frontend(checkout, install=False)
+        finally:
+            os.environ['PATH'] = previous_path
+        test_env = {**env, 'CI': 'true'}
+        subprocess.run(['npm.cmd', 'test', '--', '--watchAll=false', '--runInBand'],
+                       cwd=checkout, env=test_env, capture_output=True, check=True, timeout=600)
+        subprocess.run([runtime['python'], '-m', 'unittest', 'discover',
+                        '-s', 'backend/tests', '-p', 'test_*.py'],
+                       cwd=checkout, env=env, capture_output=True, check=True, timeout=600)
+        artifact = work / 'release.zip'
+        manifest = build(checkout, artifact)
+        verify(artifact)
+        packaged = work / 'verified'
+        app = packaged / 'application'
+        app.mkdir(parents=True)
+        with zipfile.ZipFile(artifact) as package:
+            for name in manifest['files']:
+                target = app / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(package.read(name))
+        verify(artifact, app)
+        (packaged / 'release-manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+        packaged.rename(destination)
+    return {**report, 'status': 'artifact-staged'}

@@ -156,6 +156,29 @@ def automatic(root,ops,state,gh,cfg):
     if not cfg.get('automaticApplicationUpdates'):return False
     repo=cfg['repository']
     head=json.loads(run_gh(gh,['api','repos/'+repo+'/git/ref/heads/'+cfg['branch']]))['object']['sha']
+    if cfg.get('buildProvider') == 'windows-source':
+        active=json.loads((root/'active-production.json').read_text(encoding='utf-8-sig'))
+        if active.get('activeCommit') == head and active.get('frontendCommit',head) == head:
+            return True
+        identity=str(int(head[:12],16))
+        if identity in state['runs']:
+            return True
+        metadata=json.loads(run_gh(gh,['api','repos/'+repo+'/commits/'+head]))
+        author=(metadata.get('committer') or {}).get('login')
+        if str(author).casefold() not in {name.casefold() for name in cfg['allowedActors']}:
+            state['runs'][identity]={'status':'unapproved-source-author'}
+            save(ops/'delivery-state.json',state)
+            return True
+        for previous in {active['activeCommit'],active.get('frontendCommit',active['activeCommit'])}:
+            comparison=json.loads(run_gh(gh,['api','repos/'+repo+'/compare/'+previous+'...'+head]))
+            if comparison['status'] not in ('ahead','identical'):
+                raise ValueError('Source revision does not include active release')
+        heartbeat=ops/'constructor-worker.json'
+        if not heartbeat.exists() or not 0 <= time.time()-json.loads(heartbeat.read_text())['heartbeat'] < 20:
+            return True
+        status(gh,repo,head,identity,'pending','Building master on Windows; production stays running')
+        queue_constructor(ops,state,{'runId':int(identity),'commit':head,'mode':'application-check','automatic':True})
+        return True
     listing=json.loads(run_gh(gh,['api','repos/'+repo+'/actions/runs?branch='+cfg['branch']+'&per_page=30']))
     eligible=[r for r in listing['workflow_runs'] if r.get('path')=='.github/workflows/release.yml'
               and r.get('head_branch')==cfg['branch'] and r.get('head_sha')==head

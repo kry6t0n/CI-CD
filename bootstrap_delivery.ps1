@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Revision,[Parameter(Mandatory=$true)][string]$Repository,[string]$Root='C:\NovotentDeploy',[switch]$Automatic)
+param([Parameter(Mandatory=$true)][string]$Revision,[Parameter(Mandatory=$true)][string]$Repository,[string]$Root='C:\NovotentDeploy',[switch]$Automatic,[switch]$SourceBuild)
 $ErrorActionPreference='Stop'
 foreach($name in 'constructor-running.json','constructor-pending.json','maintenance.json'){
  if(Test-Path -LiteralPath (Join-Path $Root "operations/$name")){throw 'Review pending deployment before upgrading the agent'}
@@ -17,6 +17,7 @@ Expand-Archive -LiteralPath $zip -DestinationPath $parent
 $source=Join-Path $parent ('CI-CD-'+$Revision)
 $arguments=@((Join-Path $source 'install_delivery_agent.py'),'--root',$Root,'--repository',$Repository)
 if($Automatic){$arguments+='--automatic'}
+if($SourceBuild){$arguments+='--source-build'}
 & $cfg.python @arguments
 if($LASTEXITCODE -ne 0){throw 'Delivery setup failed; existing application remains running'}
 if($Automatic){Write-Output 'AUTOMATIC_MASTER_AGENT_INSTALLED. Excel worker is managed by Task Scheduler in the logged-on Windows session.';return}

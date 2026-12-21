@@ -47,6 +47,12 @@ def digest_tree(root):
 
 
 def stage(root,config,runner=run_gh,progress=lambda phase:None):
+    local_config = Path(root) / 'operations/delivery-config.json'
+    if local_config.exists():
+        settings = json.loads(local_config.read_text(encoding='utf-8-sig'))
+        if settings.get('buildProvider') == 'windows-source':
+            from source_release import source_stage
+            return source_stage(root, config)
     progress('local-tools')
     root=real_directory(root)
     tools=json.loads((root/'tools.json').read_text(encoding='utf-8-sig'))
