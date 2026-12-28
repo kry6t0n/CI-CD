@@ -21,6 +21,8 @@ NODE = {'package.json','package-lock.json'}
 # gd_quote creates only its own additive gd_quote_jobs table on first use;
 # application rollback leaves queued-job history intact.
 REVIEWED_NEW_MODULES = {
+    'backend/modules/flight_browser.py': '7e1f8435775058b99a466cb5b8507c2571061765cf86796b48b2f802c4cfab71',
+    'backend/modules/flight_pilot.py': 'c00b5e33e830d56898519123a5727a98f25bdfbecc75c9330c3ae2aff6be07c2',
     'backend/modules/gd_quote.py': '76d4dcb38cc395a2fad0a3e9a3161d882cfff646c344cb43a8f82774e9895d9c',
     'backend/modules/quote_cover.py': 'dd44b62b96e29b35cbba51df0ba4ce30570de741f65d7eb140f40e1f3dc69057',
 }
