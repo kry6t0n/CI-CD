@@ -13,6 +13,26 @@ from novotent_release import build_frontend, build, verify
 from stage_novotent_release import real_directory, digest_tree, run_gh
 
 
+def backend_test_python(checkout, work, runtime, env, root):
+    requirements = checkout / 'backend/requirements.txt'
+    for line in requirements.read_text(encoding='utf-8').splitlines():
+        if line.strip() and not re.fullmatch(r'[A-Za-z0-9][\w.-]*[\d.,<>=!~]*(?:; sys_platform == .win32.)?', line):
+            raise ValueError('Only named Python packages supported')
+    test_python = work / 'test-venv/Scripts/python.exe'
+    print('Source delivery: preparing isolated backend test dependencies', flush=True)
+    dependency_commands = [
+        [runtime['python'], '-m', 'venv', str(work / 'test-venv')],
+        [str(test_python), '-m', 'pip', 'install', '--only-binary=:all:',
+         '--disable-pip-version-check', '-r', str(requirements)],
+        [str(test_python), '-m', 'pip', 'check'],
+    ]
+    with (root / 'source-build-backend-dependencies.log').open('wb') as log:
+        for command in dependency_commands:
+            subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT,
+                           check=True, timeout=600)
+    return test_python
+
+
 def source_stage(root, config):
     print('Source delivery: reading master from GitHub', flush=True)
     root = real_directory(root)
@@ -72,9 +92,12 @@ def source_stage(root, config):
         finally:
             os.environ['PATH'] = previous_path
         test_env = {**env, 'CI': 'true'}
+        # Test candidate backend dependencies in isolation; never pip-install
+        # into the running application's interpreter during source preflight.
+        test_python = backend_test_python(checkout, work, runtime, env, root)
         checks = [
             (['npm.cmd', 'test', '--', '--watchAll=false', '--runInBand'], test_env),
-            ([runtime['python'], '-m', 'unittest', 'discover',
+            ([str(test_python), '-m', 'unittest', 'discover',
               '-s', 'backend/tests', '-p', 'test_*.py'], {**env, 'PYTHONIOENCODING': 'utf-8'}),
         ]
         for command, check_env in checks:

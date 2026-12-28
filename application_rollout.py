@@ -17,6 +17,13 @@ USER_SCHEMA = 'backend/user-store-schema.json'
 LAUNCHER = 'scripts/start-production-static.js'
 REQ = 'backend/requirements.txt'
 NODE = {'package.json','package-lock.json'}
+# Exact reviewed first release. This does not authorize other modules or DDL.
+# gd_quote creates only its own additive gd_quote_jobs table on first use;
+# application rollback leaves queued-job history intact.
+REVIEWED_NEW_MODULES = {
+    'backend/modules/gd_quote.py': '76d4dcb38cc395a2fad0a3e9a3161d882cfff646c344cb43a8f82774e9895d9c',
+    'backend/modules/quote_cover.py': 'dd44b62b96e29b35cbba51df0ba4ce30570de741f65d7eb140f40e1f3dc69057',
+}
 
 
 def user_schema(path):
@@ -127,7 +134,9 @@ def plan(runtime,app,files):
             if additions(new)[:len(prev)]!=prev:
                 raise ValueError('Migration history changed')
         elif not old.is_file():
-            raise ValueError('New file needs review')
+            if REVIEWED_NEW_MODULES.get(name) != h:
+                raise ValueError('New file needs review')
+            ddl(new)  # Parse and compile even an explicitly reviewed module.
         elif re.fullmatch(r'backend/(?:modules/)?[^/]+\.py',name):
             if ddl(old)!=ddl(new):
                 # Reviewed generic CREATE engine for the declarative SQLite
@@ -210,7 +219,7 @@ def restore(runtime,work,hashes):
     for name,h in hashes.items():
         path=runtime/name
         if h is None:
-            if name not in (SCHEMA,USER_SCHEMA):raise ValueError('Unexpected new file')
+            if name not in (SCHEMA,USER_SCHEMA) and name not in REVIEWED_NEW_MODULES:raise ValueError('Unexpected new file')
             path.unlink(missing_ok=True)
         elif not path.exists() or digest(path)!=h:
             replace(path,work/'before'/name,h)

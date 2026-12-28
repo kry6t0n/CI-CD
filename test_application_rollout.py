@@ -46,6 +46,30 @@ class RolloutTests(unittest.TestCase):
         self.change('backend/modules/unreviewed.py',None,b'x=2')
         with self.assertRaises(ValueError):self.plan()
 
+    def test_reviewed_new_module_requires_exact_hash_and_rolls_back(self):
+        from unittest.mock import patch
+        name='backend/modules/gd_quote.py'
+        self.change(name,None,b'x=2')
+        with patch.dict(rollout.REVIEWED_NEW_MODULES,{name:self.files[name]}):
+            names=self.plan()
+            hashes=rollout.snapshot(self.live,self.work,names)
+            rollout.replace(self.live/name,self.app/name,self.files[name])
+            rollout.restore(self.live,self.work,hashes)
+            self.assertFalse((self.live/name).exists())
+        self.change(name,None,b'x=3')
+        with self.assertRaisesRegex(ValueError,'New file needs review'):self.plan()
+
+    def test_reviewed_name_does_not_authorize_later_ddl_change(self):
+        self.change('backend/modules/gd_quote.py',b'x=1',b'sql="DROP TABLE gd_quote_jobs"')
+        with self.assertRaisesRegex(ValueError,'schema-additions'):self.plan()
+
+    def test_reviewed_new_module_still_must_compile(self):
+        from unittest.mock import patch
+        name='backend/modules/gd_quote.py'
+        self.change(name,None,b'def unfinished')
+        with patch.dict(rollout.REVIEWED_NEW_MODULES,{name:self.files[name]}):
+            with self.assertRaises(SyntaxError):self.plan()
+
     def test_manifest_history(self):
         first=dict(table='example',column='amount',type='integer')
         self.change(rollout.SCHEMA,None,json.dumps([first]).encode())
