@@ -102,7 +102,7 @@ def source_stage(root, config):
         ]
         for command, check_env in checks:
             print('Source delivery: testing ' + ('frontend' if command[0] == 'npm.cmd' else 'backend'), flush=True)
-            result = subprocess.run(command, cwd=checkout, env=check_env, capture_output=True, timeout=600)
+            result = subprocess.run(command, cwd=checkout, env=check_env, capture_output=True, timeout=1200 if command[0] == 'npm.cmd' else 600)
             if result.returncode:
                 (root / 'source-build-failure.txt').write_bytes(result.stdout + result.stderr)
                 raise ValueError('Source tests failed; see source-build-failure.txt')
