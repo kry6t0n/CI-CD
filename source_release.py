@@ -39,12 +39,64 @@ def build_progress(root,commit,phase):
     save(path,{'commit':commit,'phase':phase,'updatedAt':now,'history':history[-30:]})
 
 
+def compiler_workspace(checkout,root,tracked,runtime):
+    """Keep compiler paths stable; never build within the live application."""
+    node_modules=(checkout/'node_modules').resolve()
+    expected=(root/'build-cache/node').resolve()
+    if not node_modules.is_relative_to(expected) or not node_modules.is_dir():
+        raise ValueError('Expected isolated dependency cache for compiler')
+    identity=hashlib.sha256()
+    for path in (checkout/'package.json',checkout/'package-lock.json',Path(__file__).with_name('novotent_release.py'),Path(__file__)):
+        identity.update(path.read_bytes())
+    identity.update(str(node_modules).encode())
+    workspace=root/'build-cache/compiler'/identity.hexdigest()/'workspace'
+    workspace.mkdir(parents=True,exist_ok=True);real_directory(workspace)
+    receipt=workspace.parent/'source-files.json'
+    previous=json.loads(receipt.read_text(encoding='utf-8')) if receipt.exists() else {}
+    if not isinstance(previous,dict):raise ValueError('Invalid compiler source receipt')
+    files={name:hashlib.sha256((checkout/name).read_bytes()).hexdigest() for name in tracked
+           if name and not name.startswith(('backend/','docs/','.git')) and not Path(name).name.startswith('.env')}
+    for parent,dirs,names in os.walk(workspace,followlinks=False):
+        base=Path(parent)
+        if base==workspace:
+            for name in ('node_modules','build'):
+                if name in dirs:dirs.remove(name)
+            output=workspace/'build'
+            if output.is_symlink() or output.resolve()!=output.absolute():raise ValueError('Unexpected compiler output link')
+        for name in dirs+names:
+            path=base/name
+            if path.is_symlink() or path.resolve()!=path.absolute():raise ValueError('Unexpected compiler source link')
+        for name in names:
+            if (base/name).relative_to(workspace).as_posix() not in set(previous)|set(files):
+                raise ValueError('Unexpected compiler source file')
+    for name in set(previous)|set(files):
+        relative=Path(name)
+        if relative.is_absolute() or '..' in relative.parts or ':' in name or name.startswith(('node_modules/','build/')):
+            raise ValueError('Unsafe compiler source path')
+        target=workspace/relative
+        if target.is_symlink() or target.resolve()!=target.absolute():raise ValueError('Unexpected compiler source link')
+        if name not in files:
+            if target.is_file():target.unlink()
+        elif not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest()!=files[name]:
+            target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(checkout/name,target)
+    link=workspace/'node_modules'
+    if os.path.lexists(link):
+        if link.resolve()!=node_modules:raise ValueError('Compiler dependency link changed')
+    elif os.name=='nt':subprocess.run(['cmd.exe','/c','mklink','/J',str(link),str(node_modules)],capture_output=True,check=True,timeout=20)
+    else:link.symlink_to(node_modules,target_is_directory=True)
+    from production_watchdog import save
+    save(receipt,files)
+    return workspace
+
+
 def cached_frontend(checkout,root,commit,tracked,runtime=None):
     # Include every tracked build input, even unfamiliar root config files.
     inputs={name:hashlib.sha256((checkout/name).read_bytes()).hexdigest() for name in tracked
         if name and not name.startswith(('backend/','docs/','.git')) and
         not Path(name).name.startswith('.env') and not name.endswith('.md')}
     inputs['builder']=hashlib.sha256(Path(__file__).with_name('novotent_release.py').read_bytes()).hexdigest()
+    inputs['orchestrator']=hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     if runtime:
         node=Path(runtime['node'])
         inputs['node']=hashlib.sha256(node.read_bytes()).hexdigest() if node.is_file() else str(node)
@@ -62,7 +114,15 @@ def cached_frontend(checkout,root,commit,tracked,runtime=None):
         print('Source delivery: reusing verified frontend for unchanged inputs',flush=True)
         return
     with (root/'source-build-frontend.log').open('wb') as log:
-        build_frontend(checkout,install=False,log=log)
+        started=time.time()
+        if runtime:
+            workspace=compiler_workspace(checkout,root,tracked,runtime)
+            build_frontend(workspace,install=False,log=log,revision=commit)
+            shutil.copytree(workspace/'build',checkout/'build')
+        else:build_frontend(checkout,install=False,log=log)
+    from production_watchdog import save
+    save(root/'operations/source-compiler-metrics.json',{'commit':commit,'seconds':round(time.time()-started,2),
+        'stableCompilerWorkspace':bool(runtime),'logicalProcessors':os.cpu_count(),'diskFreeGiB':round(shutil.disk_usage(root).free/1024**3,2)})
     cache.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='frontend-cache-',dir=cache.parent) as temporary:
         staged=Path(temporary)/'build';shutil.copytree(checkout/'build',staged)

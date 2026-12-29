@@ -3,10 +3,31 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-from source_release import cached_frontend,source_workspace
+from source_release import cached_frontend,source_workspace,compiler_workspace
 
 
 class FrontendCacheTests(unittest.TestCase):
+    def test_compiler_path_stays_stable_and_deleted_sources_do_not_linger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();checkout=root/'checkout';checkout.mkdir()
+            modules=root/'build-cache/node/key/node_modules';modules.mkdir(parents=True)
+            if __import__('os').name=='nt':__import__('subprocess').run(['cmd.exe','/c','mklink','/J',str(checkout/'node_modules'),str(modules)],check=True,capture_output=True)
+            else:(checkout/'node_modules').symlink_to(modules,target_is_directory=True)
+            for name,text in [('package.json','{}'),('package-lock.json','{}'),('App.js','one'),('removed.js','old')]:
+                (checkout/name).write_text(text)
+            names=['package.json','package-lock.json','App.js','removed.js']
+            first=compiler_workspace(checkout,root,names,{'node':'test'})
+            timestamp=(first/'App.js').stat().st_mtime_ns
+            second=compiler_workspace(checkout,root,names,{'node':'test'})
+            self.assertEqual(first,second)
+            self.assertEqual((second/'App.js').stat().st_mtime_ns,timestamp)
+            (checkout/'App.js').write_text('two');names.remove('removed.js')
+            compiler_workspace(checkout,root,names,{'node':'test'})
+            self.assertEqual((first/'App.js').read_text(),'two')
+            self.assertFalse((first/'removed.js').exists())
+            (first/'unexpected.js').write_text('untracked')
+            with self.assertRaisesRegex(ValueError,'Unexpected compiler source file'):compiler_workspace(checkout,root,names,{'node':'test'})
+
     def test_reuse_invalidation_and_tamper_detection(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);(root/'operations').mkdir();checkout=root/'checkout';(checkout/'src').mkdir(parents=True)
