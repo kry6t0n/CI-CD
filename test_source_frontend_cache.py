@@ -1,0 +1,45 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from source_release import cached_frontend,source_workspace
+
+
+class FrontendCacheTests(unittest.TestCase):
+    def test_reuse_invalidation_and_tamper_detection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/'operations').mkdir();checkout=root/'checkout';(checkout/'src').mkdir(parents=True)
+            (checkout/'backend').mkdir();(checkout/'backend/app.py').write_text('version=1')
+            (checkout/'src/App.js').write_text('first');(checkout/'package.json').write_text('{}')
+            tracked=['src/App.js','package.json','backend/app.py']
+            def build(path,**kwargs):
+                (path/'build').mkdir();(path/'build/index.html').write_text('compiled')
+                (path/'build/release.json').write_text(json.dumps({'commit':'old','apiPrefix':'/__backend'}))
+            def clear():
+                for file in (checkout/'build').iterdir():file.unlink()
+                (checkout/'build').rmdir()
+            with patch('source_release.build_frontend',side_effect=build) as builder:
+                cached_frontend(checkout,root,'a'*40,tracked);clear()
+                (checkout/'backend/app.py').write_text('version=2')
+                cached_frontend(checkout,root,'b'*40,tracked)
+                self.assertEqual(builder.call_count,1)
+                self.assertEqual(json.loads((checkout/'build/release.json').read_text())['commit'],'b'*40)
+                clear();(checkout/'src/App.js').write_text('second')
+                cached_frontend(checkout,root,'c'*40,tracked)
+                self.assertEqual(builder.call_count,2);clear()
+                for file in (root/'build-cache/frontend').rglob('index.html'):file.write_text('tampered')
+                with self.assertRaisesRegex(ValueError,'cache changed'):cached_frontend(checkout,root,'d'*40,tracked)
+
+    def test_failed_checkout_cleanup_keeps_shared_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);incoming=root/'incoming';incoming.mkdir();cache=root/'build-cache/node/key/node_modules';cache.mkdir(parents=True)
+            sentinel=cache/'keep.txt';sentinel.write_text('preserved')
+            with self.assertRaises(RuntimeError):
+                with source_workspace(incoming) as work:
+                    checkout=Path(work)/'checkout';checkout.mkdir()
+                    if __import__('os').name=='nt':
+                        __import__('subprocess').run(['cmd.exe','/c','mklink','/J',str(checkout/'node_modules'),str(cache)],check=True,capture_output=True)
+                    else:(checkout/'node_modules').symlink_to(cache,target_is_directory=True)
+                    raise RuntimeError('test failure')
+            self.assertEqual(sentinel.read_text(),'preserved')

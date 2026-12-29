@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -116,7 +117,13 @@ class ReleasePlanTests(unittest.TestCase):
     def test_real_git_diff_includes_deleted_old_component(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)
-            def git(*args):return subprocess.check_output(['git','-C',folder,*args],stderr=subprocess.PIPE).decode().strip()
+            # A synthetic repository must not inherit partial per-command Git
+            # config injected into the caller by an IDE or another test.
+            git_env={key:value for key,value in os.environ.items() if not key.startswith('GIT_CONFIG_')}
+            def git(*args):
+                result=subprocess.run(['git','-C',folder,*args],capture_output=True,env=git_env)
+                self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
+                return result.stdout.decode().strip()
             git('init');git('config','user.name','Synthetic Test');git('config','user.email','synthetic@example.invalid')
             (root/'portal').mkdir();(root/'portal/app.py').write_text('old')
             git('add','.');git('commit','-m','synthetic baseline');base=git('rev-parse','HEAD')
@@ -124,7 +131,7 @@ class ReleasePlanTests(unittest.TestCase):
             (root/'voice/orchestrator/jobs.py').write_text('new')
             git('add','.');git('commit','-m','synthetic replacement');head=git('rev-parse','HEAD')
             output=subprocess.check_output([sys.executable,str(Path(__file__).with_name('release_plan.py')),
-                '--project','transcriber','--repo',folder,'--base',base,'--head',head])
+                '--project','transcriber','--repo',folder,'--base',base,'--head',head],env=git_env)
             result=json.loads(output)
             self.assertEqual(result['components'],['portal','voice-api'])
             self.assertEqual(result['base'],base);self.assertEqual(result['head'],head)
