@@ -97,10 +97,20 @@ def poll(root, apply=False):
     from designer_runtime import Runtime, drift
     runtime = Runtime(root)
     github = GitHub(config["repository"])
-    result = stage(root, config, github)
+    active = runtime.active()
+    provider = config.get("provider", "linux-source")
+    if provider == "linux-source":
+        from designer_source import build_source
+        result = build_source(root, config, github, active["commit"])
+    elif provider == "github-actions":
+        result = stage(root, config, github)
+    else:
+        raise ValueError("Unknown build provider")
+    if result["status"] == "already-current":
+        runtime.health(active)
+        return result
     if result["status"] != "verified":
         return result
-    active = runtime.active()
     if active["commit"] == result["commit"]:
         runtime.health(active)
         return {**result, "status": "already-current"}
