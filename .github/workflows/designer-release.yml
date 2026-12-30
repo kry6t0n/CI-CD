@@ -43,8 +43,17 @@ jobs:
       - name: Add served revision to the image
         run: |
           python -c 'import json,os,pathlib; pathlib.Path("application/public/release.json").write_text(json.dumps({"project":"designer-web","commit":os.environ["GITHUB_SHA"]}),encoding="utf-8")'
+      - name: Set up cached Docker builder
+        uses: docker/setup-buildx-action@v3
       - name: Build immutable Linux image
-        run: docker build --platform linux/amd64 -t designer-ci:${{ github.sha }} application
+        uses: docker/build-push-action@v6
+        with:
+          context: application
+          platforms: linux/amd64
+          load: true
+          tags: designer-ci:${{ github.sha }}
+          cache-from: type=gha,scope=designer-linux-amd64
+          cache-to: type=gha,scope=designer-linux-amd64,mode=max
       - name: Package image and checksum
         run: python release-tools/designer_release.py package --image designer-ci:${{ github.sha }} --commit ${{ github.sha }} --output bundle
       - name: Test update, rejection, rollback and restored backup with real Next.js
@@ -57,4 +66,5 @@ jobs:
             designer-rehearsal.json
           retention-days: 7
           if-no-files-found: error
+          compression-level: 0
       # This workflow does not connect to a VM or publish production settings.

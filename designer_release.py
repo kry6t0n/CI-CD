@@ -32,6 +32,11 @@ def package(image, commit, output):
         raise ValueError('Expected full Git revision')
     meta = inspect_image(image)
     output = Path(output)
+    if output.exists():
+        existing = verify(output, commit)
+        if existing['image'] != meta['Id']:
+            raise ValueError('Cached release uses a different image')
+        return existing
     output.mkdir(parents=True, exist_ok=False)
     archive = output / 'image.tar.gz'
     with archive.open('wb') as raw, gzip.GzipFile(fileobj=raw, mode='wb', mtime=0) as stream:

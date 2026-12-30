@@ -1,0 +1,18 @@
+[Unit]
+Description=Fetch and verify designer releases
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/designer-delivery/tools/designer_delivery.py --root /var/lib/designer-delivery --apply
+UMask=0077
+TimeoutStartSec=1800
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/var/lib/designer-delivery
+Environment=GH_CONFIG_DIR=/var/lib/designer-delivery/auth
+# Authentication and commissioned runtime configuration must exist before enabling.
+# This unit is not installed or started by the repository.

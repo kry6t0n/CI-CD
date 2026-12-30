@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from designer_release import verify, load
+from designer_release import verify, load, package
 
 
 class DesignerReleaseTests(unittest.TestCase):
@@ -45,6 +45,26 @@ class DesignerReleaseTests(unittest.TestCase):
                 load(self.root)
             self.meta[key] = old
         command.assert_not_called()
+
+    @patch('designer_release.subprocess.Popen')
+    @patch('designer_release.inspect_image')
+    def test_reuses_verified_package_without_export(self, inspect, process):
+        inspect.return_value = {'Id': self.meta['image']}
+        self.assertEqual(package('source', self.meta['commit'], self.root), self.meta)
+        process.assert_not_called()
+
+    @patch('designer_release.inspect_image')
+    def test_rejects_cached_image_mismatch(self, inspect):
+        inspect.return_value = {'Id': 'sha256:' + 'c' * 64}
+        with self.assertRaises(ValueError):
+            package('source', self.meta['commit'], self.root)
+
+    @patch('designer_release.inspect_image')
+    def test_rejects_modified_cached_archive(self, inspect):
+        inspect.return_value = {'Id': self.meta['image']}
+        self.archive.write_bytes(b'changed archive')
+        with self.assertRaises(ValueError):
+            package('source', self.meta['commit'], self.root)
 
     @patch('designer_release.inspect_image')
     @patch('designer_release.docker')
