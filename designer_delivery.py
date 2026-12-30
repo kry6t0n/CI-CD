@@ -26,7 +26,7 @@ class GitHub:
 
     def api(self, route):
         return json.loads(subprocess.check_output(
-            ["gh", "api", "repos/" + self.repository + "/" + route],
+            ["gh", "api", "repos/" + self.repository + ("/" + route if route else "")],
             text=True, timeout=60))
 
     def download(self, run, name, destination):
@@ -89,11 +89,16 @@ def stage(root, config, github):
     return {**identity, "status": "verified", "directory": str(destination)}
 
 
-def poll(root, apply=False):
+def poll(root, apply=False, build_only=False):
     root = Path(root).resolve(strict=True)
     config = json.loads((root / "delivery.json").read_text())
     if config["branch"] != "main" or not config["allowed_actors"]:
         raise ValueError("Expected main branch and configured release actors")
+    if build_only:
+        if apply:
+            raise ValueError("Build-only mode cannot deploy")
+        from designer_source import build_source
+        return build_source(root, config, GitHub(config["repository"]))
     from designer_runtime import Runtime, drift
     runtime = Runtime(root)
     github = GitHub(config["repository"])
@@ -142,9 +147,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--build-only", action="store_true")
     args = parser.parse_args()
     # A timer may overlap a slow download. flock releases automatically on exit.
     import fcntl
     with (args.root / "delivery.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        print(json.dumps(poll(args.root, args.apply)))
+        print(json.dumps(poll(args.root, args.apply, args.build_only)))

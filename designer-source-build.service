@@ -1,0 +1,13 @@
+[Unit]
+Description=Build and verify designer main without changing production
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/designer-delivery/tools/designer_delivery.py --root /var/lib/designer-delivery --build-only
+Environment=GH_CONFIG_DIR=/var/lib/designer-delivery/auth
+UMask=0077
+TimeoutStartSec=3600
+StandardOutput=append:/var/lib/designer-delivery/build-status.log
+StandardError=append:/var/lib/designer-delivery/build-status.log

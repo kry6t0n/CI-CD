@@ -50,7 +50,8 @@ def build_source(root, config, github, active_commit=None):
         checkout = work / "application"
         with (logs / (head + ".log")).open("wb") as log:
             run(["gh", "repo", "clone", config["repository"], str(checkout),
-                 "--", "--no-checkout", "-c", "core.autocrlf=false"], log)
+                 "--", "--no-checkout", "--depth", "1", "--branch", "main", "-c", "core.autocrlf=false",
+                 "-c", "credential.helper=!gh auth git-credential"], log)
             run(["git", "checkout", "--detach", head], log, checkout, 60)
             files = subprocess.check_output(["git", "ls-files", "-z"], cwd=checkout).decode().split("\0")
             if any((checkout / name).is_symlink() for name in files if name):
