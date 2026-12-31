@@ -1,6 +1,7 @@
 """Build an exact main revision on Linux, without GitHub Actions."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -10,9 +11,9 @@ import tempfile
 from designer_release import package_local, verify
 
 
-def run(args, log, cwd=None, timeout=1200):
+def run(args, log, cwd=None, timeout=1200, env=None):
     subprocess.run(args, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
-                   check=True, timeout=timeout)
+                   check=True, timeout=timeout, env=env)
 
 
 def build_source(root, config, github, active_commit=None):
@@ -47,6 +48,12 @@ def build_source(root, config, github, active_commit=None):
         raise ValueError("Insufficient disk space for source build; production unchanged")
     logs = root / "logs"
     logs.mkdir(exist_ok=True)
+    # ProtectHome=read-only makes Buildx activity writes under /root fail.
+    # Keep both Docker CLI and Buildx state within the service's writable root.
+    docker_config = root / "docker-config"
+    docker_config.mkdir(mode=0o700, exist_ok=True)
+    build_env = {**os.environ, "DOCKER_CONFIG": str(docker_config),
+                 "BUILDX_CONFIG": str(docker_config / "buildx")}
     with tempfile.TemporaryDirectory(dir=incoming, prefix="source-") as temporary:
         work = Path(temporary)
         checkout = work / "application"
@@ -71,10 +78,11 @@ def build_source(root, config, github, active_commit=None):
                       "COPY --from=source-tests /tmp/designer-tests-passed /designer-tests-passed\n")
             (checkout / "Dockerfile.source-check").write_text(dockerfile + target)
             run(["docker", "build", "--target", "source-test-result", "-f",
-                 "Dockerfile.source-check", "."], log, checkout)
+                 "Dockerfile.source-check", "."], log, checkout, env=build_env)
             (checkout / "Dockerfile.source-check").unlink()
             image = "designer-source:" + head
-            run(["docker", "build", "--platform", "linux/amd64", "-t", image, "."], log, checkout)
+            run(["docker", "build", "--platform", "linux/amd64", "-t", image, "."],
+                log, checkout, env=build_env)
             bundle = work / "bundle"
             package_local(image, head, bundle)
             verify(bundle, head)

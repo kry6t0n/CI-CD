@@ -69,6 +69,31 @@ class SourceTests(unittest.TestCase):
             build_source(self.root, self.config, SourceGitHub())
         command.assert_not_called()
 
+    @patch('designer_source.verify')
+    @patch('designer_source.package_local')
+    @patch('designer_source.subprocess.check_output', return_value=b'Dockerfile\0')
+    @patch('designer_source.shutil.disk_usage')
+    @patch('designer_source.run')
+    def test_both_build_stages_use_writable_docker_state(self, command, usage, files, package, verify):
+        usage.return_value.free = 10 * 1024**3
+        def fake_command(args, log, cwd=None, timeout=1200, env=None):
+            if args[:3] == ['gh', 'repo', 'clone']:
+                checkout = Path(args[4])
+                (checkout / 'public').mkdir(parents=True)
+                (checkout / 'Dockerfile').write_text('FROM scratch AS deps\n')
+            elif args[:2] == ['docker', 'build']:
+                self.assertEqual(Path(env['DOCKER_CONFIG']), self.root / 'docker-config')
+                self.assertEqual(Path(env['BUILDX_CONFIG']), self.root / 'docker-config/buildx')
+                self.assertTrue(Path(env['DOCKER_CONFIG']).is_dir())
+        def fake_package(image, revision, destination):
+            destination.mkdir()
+            (destination / 'release.json').write_text('{}')
+        command.side_effect = fake_command
+        package.side_effect = fake_package
+        self.assertEqual(build_source(self.root, self.config, SourceGitHub())['status'], 'verified')
+        builds = [call for call in command.call_args_list if call.args[0][:2] == ['docker', 'build']]
+        self.assertEqual(len(builds), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
