@@ -7,9 +7,12 @@ const crypto = require('node:crypto');
 
 function serve(root) {
   const config = JSON.parse(fs.readFileSync(path.join(root, 'gateway.json'), 'utf8'));
-  let paused = false;
+  const journal = path.join(root, 'journal.json');
+  let paused = fs.existsSync(journal) &&
+    !['success','rolled_back','rejected'].includes(JSON.parse(fs.readFileSync(journal,'utf8')).status);
   let writes = 0;
   let requests = 0;
+  const upstreams = {};
   const state = () => JSON.parse(fs.readFileSync(path.join(root, 'active.json'), 'utf8'));
   const json = (res, code, body) => {
     const data = JSON.stringify(body);
@@ -33,9 +36,10 @@ function serve(root) {
       if (!Number.isInteger(active.port) || active.port < 1024 || active.port > 65535) throw Error('Invalid upstream');
     } catch { req.resume(); return json(res, 503, {error:'upstream_unavailable'}); }
     requests++;
+    upstreams[active.port] = (upstreams[active.port] || 0) + 1;
     if (mutating) writes++;
     let finished = false;
-    const finish = () => { if (!finished) {finished=true; requests--; if(mutating) writes--;} };
+    const finish = () => { if (!finished) {finished=true; requests--; upstreams[active.port]--; if(mutating) writes--;} };
     const upstream = http.request({hostname:'127.0.0.1', port:active.port, path:req.url, method:req.method,
       headers:{...req.headers, 'x-forwarded-proto':req.headers['x-forwarded-proto'] || 'http'}}, response => {
       res.writeHead(response.statusCode, {...response.headers, 'x-deployment-release':active.commit});
@@ -57,7 +61,7 @@ function serve(root) {
     if(req.method === 'POST' && req.url === '/pause') paused=true;
     else if(req.method === 'POST' && req.url === '/resume') paused=false;
     else if(req.method !== 'GET' || req.url !== '/status') return json(res,404,{error:'not_found'});
-    json(res,200,{paused,writes,requests});
+    json(res,200,{paused,writes,requests,upstreams});
   });
   control.listen(config.controlPort, '127.0.0.1');
   gateway.listen(config.port, config.host || '127.0.0.1');

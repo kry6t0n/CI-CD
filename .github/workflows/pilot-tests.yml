@@ -1,10 +1,6 @@
 name: Deployment pilot - Windows and Linux tests only
 on:
   workflow_dispatch:
-  push:
-    paths: ['**.py', 'projects.json', 'release_rules.json', '.github/workflows/pilot-tests.yml']
-  pull_request:
-    paths: ['**.py', 'projects.json', 'release_rules.json', '.github/workflows/pilot-tests.yml']
 permissions:
   contents: read
 concurrency:

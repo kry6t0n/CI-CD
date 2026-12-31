@@ -7,12 +7,12 @@ Wants=network-online.target
 Type=oneshot
 ExecStart=/usr/bin/python3 /opt/designer-delivery/tools/designer_delivery.py --root /var/lib/designer-delivery --apply
 UMask=0077
-TimeoutStartSec=1800
+TimeoutStartSec=3600
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=read-only
 ProtectSystem=strict
 ReadWritePaths=/var/lib/designer-delivery
 Environment=GH_CONFIG_DIR=/var/lib/designer-delivery/auth
-# Authentication and commissioned runtime configuration must exist before enabling.
-# This unit is not installed or started by the repository.
+StandardOutput=append:/var/lib/designer-delivery/delivery-status.log
+StandardError=append:/var/lib/designer-delivery/delivery-status.log

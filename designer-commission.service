@@ -1,0 +1,14 @@
+[Unit]
+Description=Verify and commission designer source delivery
+After=network-online.target docker.service
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/designer-delivery/tools/designer_commission.py --root /var/lib/designer-delivery --tools /opt/designer-delivery/tools --expected-image sha256:ed442f5b16a661c44b276aaadb97135f018145c6530f98e05f38c1a43e247a75
+Environment=GH_CONFIG_DIR=/var/lib/designer-delivery/auth
+UMask=0077
+TimeoutStartSec=1800
+StandardOutput=append:/var/lib/designer-delivery/commission-status.log
+StandardError=append:/var/lib/designer-delivery/commission-status.log

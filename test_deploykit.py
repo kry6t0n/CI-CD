@@ -131,7 +131,7 @@ class DeployTests(unittest.TestCase):
                 result=pilot.deploy(self.root/'incoming/good')
                 self.assertEqual(result['status'],'success',result)
                 restored=pilot.restore_snapshot(result['run'],'sqlite-restore')
-                with closing(sqlite3.connect('file:'+(restored/'data/queue.db').as_posix()+'?mode=ro&immutable=1',uri=True)) as check:
+                with closing(sqlite3.connect((restored/'data/queue.db').resolve().as_uri()+'?mode=ro&immutable=1',uri=True)) as check:
                     self.assertEqual(check.execute('SELECT value FROM jobs').fetchall(),[('synthetic job',)])
                 self.assertFalse(any((restored/'data').glob('*-wal')))
 

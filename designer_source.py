@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
-from designer_release import package, verify
+from designer_release import package_local, verify
 
 
 def run(args, log, cwd=None, timeout=1200):
@@ -76,7 +76,7 @@ def build_source(root, config, github, active_commit=None):
             image = "designer-source:" + head
             run(["docker", "build", "--platform", "linux/amd64", "-t", image, "."], log, checkout)
             bundle = work / "bundle"
-            package(image, head, bundle)
+            package_local(image, head, bundle)
             verify(bundle, head)
             bundle.rename(destination)
     receipts[head] = hashlib.sha256((destination / "release.json").read_bytes()).hexdigest()

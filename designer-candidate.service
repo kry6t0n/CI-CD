@@ -1,0 +1,12 @@
+[Unit]
+Description=Check designer candidate without switching production
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/designer-delivery/tools/designer_candidate.py
+Environment=GH_CONFIG_DIR=/var/lib/designer-delivery/auth
+UMask=0077
+TimeoutStartSec=600
+StandardOutput=append:/var/lib/designer-delivery/candidate-status.log
+StandardError=append:/var/lib/designer-delivery/candidate-status.log

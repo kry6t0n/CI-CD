@@ -55,16 +55,37 @@ def package(image, commit, output):
     return manifest
 
 
+def package_local(image, commit, output):
+    """Keep the image in Docker's content store; no redundant save/load on one VM."""
+    if not re.fullmatch('[a-f0-9]{40}', commit):
+        raise ValueError('Expected full Git revision')
+    metadata = inspect_image(image)
+    output = Path(output)
+    if output.exists():
+        existing = verify(output, commit)
+        if existing['image'] != metadata['Id']:
+            raise ValueError('Cached release uses a different image')
+        return existing
+    output.mkdir(parents=True, exist_ok=False)
+    manifest = {'schema': 2, 'project': 'designer-web', 'commit': commit,
+                'image': metadata['Id'], 'local_only': True}
+    (output / 'release.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+    return manifest
+
+
 def verify(directory, expected_commit=None):
     directory = Path(directory)
     manifest = json.loads((directory / 'release.json').read_text(encoding='utf-8'))
-    if (manifest.get('schema') != 1 or manifest.get('project') != 'designer-web'
+    if (manifest.get('schema') not in (1, 2) or manifest.get('project') != 'designer-web'
             or not re.fullmatch('[a-f0-9]{40}', manifest.get('commit', ''))
             or not re.fullmatch('sha256:[a-f0-9]{64}', manifest.get('image', ''))):
         raise ValueError('Invalid designer release manifest')
     if expected_commit and manifest['commit'] != expected_commit:
         raise ValueError('Release revision mismatch')
-    if digest(directory / 'image.tar.gz') != manifest.get('archive_sha256'):
+    if manifest['schema'] == 2:
+        if manifest.get('local_only') is not True or inspect_image(manifest['image'])['Id'] != manifest['image']:
+            raise ValueError('Local image identity mismatch')
+    elif digest(directory / 'image.tar.gz') != manifest.get('archive_sha256'):
         raise ValueError('Image archive checksum mismatch')
     return manifest
 
@@ -74,6 +95,8 @@ def load(directory, expected_commit=None):
     try:
         image = inspect_image(meta['image'])
     except subprocess.CalledProcessError:
+        if meta['schema'] == 2:
+            raise ValueError('Local release image is no longer available')
         docker('image', 'load', '--input', Path(directory) / 'image.tar.gz')
         image = inspect_image(meta['image'])
     if image['Id'] != meta['image']:

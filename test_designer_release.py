@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from designer_release import verify, load, package
+from designer_release import verify, load, package, package_local
 
 
 class DesignerReleaseTests(unittest.TestCase):
@@ -22,6 +22,26 @@ class DesignerReleaseTests(unittest.TestCase):
 
     def save(self):
         (self.root / 'release.json').write_text(json.dumps(self.meta), encoding='utf-8')
+
+    @patch('designer_release.subprocess.Popen')
+    @patch('designer_release.inspect_image')
+    def test_local_package_pins_image_without_export_or_archive(self, inspect, process):
+        inspect.return_value = {'Id': self.meta['image']}
+        target = self.root / 'local'
+        metadata = package_local('source', self.meta['commit'], target)
+        self.assertEqual(metadata['schema'], 2)
+        self.assertFalse((target / 'image.tar.gz').exists())
+        self.assertEqual(load(target, self.meta['commit']), metadata)
+        process.assert_not_called()
+
+    @patch('designer_release.inspect_image')
+    def test_local_manifest_rejects_mismatched_image(self, inspect):
+        inspect.return_value = {'Id': self.meta['image']}
+        target = self.root / 'local'
+        package_local('source', self.meta['commit'], target)
+        inspect.return_value = {'Id': 'sha256:' + 'c' * 64}
+        with self.assertRaises(ValueError):
+            load(target)
 
     def test_checks_expected_git_revision(self):
         self.assertEqual(verify(self.root, 'a' * 40), self.meta)

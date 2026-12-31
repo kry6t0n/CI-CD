@@ -2,7 +2,7 @@
 import contextlib
 import difflib
 import hashlib
-import http.client
+from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
@@ -27,7 +27,7 @@ def free_port():
 
 
 def http(port, route='/', payload=None, key=None, timeout=15):
-    client = http.client.HTTPConnection('127.0.0.1', port, timeout=timeout)
+    client = HTTPConnection('127.0.0.1', port, timeout=timeout)
     try:
         headers = {'Content-Type': 'application/json'}
         if key:
@@ -71,6 +71,54 @@ class Runtime(Pilot):
 
     def active(self):
         return json.loads((self.root / 'active.json').read_text(encoding='utf-8'))
+
+    @contextlib.contextmanager
+    def lock(self):
+        import fcntl
+        with (self.root / 'deploy.lock').open('a') as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+
+    def deploy(self, artifact):
+        self.recover()
+        # A previous completed transition must not affect recovery of this run.
+        (self.root / 'transition.json').unlink(missing_ok=True)
+        result = super().deploy(artifact)
+        if result['status'] in ('success', 'rejected', 'rolled_back'):
+            trial = self.root / 'runs' / (result['run'] + '-data')
+            if trial.exists():
+                shutil.rmtree(trial)
+        if result['status'] == 'success':
+            try:
+                self.retire()
+            except Exception as error:
+                private_json(self.root / 'cleanup-result.json', {'status': 'deferred', 'reason': type(error).__name__})
+        return result
+
+    def retire(self):
+        """Keep the active and previous live instances; never prune foreign Docker data."""
+        keep = {self.active()['container']}
+        previous = self.root / 'previous.json'
+        if previous.exists():
+            keep.add(json.loads(previous.read_text())['container'])
+        for path in (self.root / 'instances').glob('*.json'):
+            state = json.loads(path.read_text())
+            if state['container'] not in keep:
+                try:
+                    self.stop(state)
+                except subprocess.CalledProcessError:
+                    pass
+                path.unlink()
+        # Snapshot archives retain data separately; staging copies are disposable.
+        for name in MOUNTS:
+            path = self.root / 'data' / name
+            if path.exists():
+                shutil.rmtree(path)
+        backups = sorted((p for p in (self.root / 'backups').iterdir()
+                          if p.is_dir() and len(p.name) == 32 and all(c in '0123456789abcdef' for c in p.name)),
+                         key=lambda p: p.stat().st_mtime, reverse=True)
+        for path in backups[2:]:
+            shutil.rmtree(path)
 
     def control(self, action):
         config = json.loads((self.root / 'gateway.json').read_text(encoding='utf-8'))
@@ -183,13 +231,24 @@ class Runtime(Pilot):
             self.before_switch()
             previous = self.active()
             private_json(self.root / 'transition.json', {'previous': previous, 'candidate': release.name, 'run': run})
+            private_json(self.root / 'previous.json', previous)
             self.stop(json.loads(record.read_text(encoding='utf-8')))
             current = self.start(release, data, live=True)
             private_json(self.root / 'active.json', current)
-            private_json(self.root / 'previous.json', previous)
         elif action == 'stop_candidate':
             if record.exists():
                 state = json.loads(record.read_text(encoding='utf-8'))
+                if self.active()['container'] == state['container']:
+                    previous = json.loads((self.root / 'previous.json').read_text())
+                    self.health(previous)
+                    # Route new reads back first, then drain reads still using the failed instance.
+                    private_json(self.root / 'active.json', previous)
+                    private_json(self.root / 'current.json', {'release': previous['release']})
+                    deadline = time.monotonic() + 30
+                    while self.control('status').get('upstreams', {}).get(str(state['port']), 0):
+                        if time.monotonic() > deadline:
+                            raise ValueError('Candidate reads did not drain')
+                        time.sleep(.1)
                 try:
                     self.stop(state)
                 except subprocess.CalledProcessError:

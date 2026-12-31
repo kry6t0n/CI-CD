@@ -75,7 +75,8 @@ def stage(root, config, github):
         work = Path(temporary)
         github.download(run["id"], expected, work)
         bundle = work / "bundle" if (work / "bundle").is_dir() else work
-        verify(bundle, head)
+        if verify(bundle, head)['schema'] != 1:
+            raise ValueError('Downloaded artifacts require a portable image archive')
         # Only the manifest and compressed image are promoted into the cache.
         promoted = work / "promoted"
         promoted.mkdir()
@@ -101,6 +102,7 @@ def poll(root, apply=False, build_only=False):
         return build_source(root, config, GitHub(config["repository"]))
     from designer_runtime import Runtime, drift
     runtime = Runtime(root)
+    runtime.recover()
     github = GitHub(config["repository"])
     active = runtime.active()
     provider = config.get("provider", "linux-source")
@@ -137,6 +139,10 @@ def poll(root, apply=False, build_only=False):
     # Recheck head immediately before entering the existing deployment lock.
     if github.api("git/ref/heads/main")["object"]["sha"] != result["commit"]:
         return {**result, "status": "superseded"}
+    def check_head():
+        if github.api("git/ref/heads/main")["object"]["sha"] != result["commit"]:
+            raise ValueError("Branch changed before switching")
+    runtime.before_switch = check_head
     journal = runtime.deploy(Path(result["directory"]))
     outcome = {**result, "status": journal["status"]}
     atomic_json(root / "delivery-result.json", outcome)

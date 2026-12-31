@@ -1,0 +1,11 @@
+[Unit]
+Description=Return designer to the previous confirmed image
+After=designer-gateway.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/designer-delivery/tools/designer_admin.py rollback
+UMask=0077
+TimeoutStartSec=180
+StandardOutput=append:/var/lib/designer-delivery/delivery-status.log
+StandardError=append:/var/lib/designer-delivery/delivery-status.log
