@@ -7,7 +7,7 @@ import sys
 import time
 
 from designer_delivery import atomic_json
-from designer_runtime import Runtime, private_json
+from designer_runtime import Runtime, drift, private_json
 from deploykit import tree_digest
 
 ROOT = Path('/var/lib/designer-delivery')
@@ -36,7 +36,7 @@ def status(root=ROOT):
     if config.exists():
         value = json.loads(config.read_text())
         result.update(automatic=value.get('automatic', False), provider=value.get('provider'))
-    for name in ('candidate-result', 'rehearsal-result', 'commission-result', 'delivery-result', 'last-result'):
+    for name in ('candidate-result', 'rehearsal-result', 'commission-result', 'delivery-result', 'last-result', 'tool-update-result'):
         path = root / (name + '.json')
         if path.exists():
             result[name] = json.loads(path.read_text())
@@ -49,6 +49,10 @@ def status(root=ROOT):
         except Exception as error:
             result['health'] = type(error).__name__
         result['persistent_data'] = persistent_summary(runtime.settings['mounts'])
+        try:
+            result['production_drift'] = drift(runtime)
+        except Exception as error:
+            result['production_drift_error'] = type(error).__name__
     return result
 
 
