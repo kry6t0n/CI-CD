@@ -133,6 +133,9 @@ def poll(root, apply=False, build_only=False):
         raise ValueError("Automatic delivery has not been commissioned")
     if drift(runtime):
         raise ValueError("Production drift requires reconciliation")
+    # Busy image workers are a temporary condition, not a rejected release.
+    if runtime.busy():
+        return {**result, "status": "deferred-busy"}
     comparison = github.api("compare/" + active["commit"] + "..." + result["commit"])
     if comparison["status"] != "ahead":
         raise ValueError("Candidate does not descend from active release")
@@ -144,7 +147,15 @@ def poll(root, apply=False, build_only=False):
             raise ValueError("Branch changed before switching")
     runtime.before_switch = check_head
     journal = runtime.deploy(Path(result["directory"]))
-    outcome = {**result, "status": journal["status"]}
+    status = journal["status"]
+    if (status == "rejected" and journal.get("failure") == "Busy"
+            and not journal.get("recovery_errors")):
+        # A worker may claim a job after the early check but before quiescing.
+        # Retry only when the previous instance was verified and writes resumed.
+        status = "deferred-busy"
+    outcome = {**result, "status": status,
+               "failure": journal.get("failure"),
+               "recovery_errors": journal.get("recovery_errors", [])}
     atomic_json(root / "delivery-result.json", outcome)
     return outcome
 

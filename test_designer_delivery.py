@@ -3,8 +3,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
-from designer_delivery import eligible, stage
+from designer_delivery import eligible, poll, stage
 
 SHA = "a" * 40
 RUN = {"id": 7, "head_sha": SHA, "head_branch": "main",
@@ -71,6 +72,64 @@ class DeliveryTests(unittest.TestCase):
             (Path(result["directory"]) / "receipt.json").write_text("{}")
             with self.assertRaises(ValueError):
                 stage(root, config, github)
+
+
+class BusyDeliveryTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name).resolve()
+        (self.root / 'delivery.json').write_text(json.dumps({
+            'branch': 'main', 'allowed_actors': ['Lumitorus'],
+            'repository': 'Lumitorus/easy_designer_easy', 'automatic': True}))
+        self.runtime = Mock()
+        self.runtime.active.return_value = {'commit': 'b' * 40}
+        self.runtime.busy.return_value = False
+        self.runtime.deploy.return_value = {'status': 'success'}
+        self.github = Mock()
+        self.github.api.side_effect = lambda route: ({'status': 'ahead'}
+            if route.startswith('compare/') else {'object': {'sha': SHA}})
+        self.patches = [patch('designer_runtime.Runtime', return_value=self.runtime),
+                        patch('designer_runtime.drift', return_value=[]),
+                        patch('designer_delivery.GitHub', return_value=self.github),
+                        patch('designer_source.build_source', return_value={
+                            'status': 'verified', 'commit': SHA,
+                            'directory': str(self.root / 'incoming' / SHA)})]
+        for item in self.patches:
+            item.start()
+            self.addCleanup(item.stop)
+
+    def test_busy_before_quiesce_defers_without_switching_and_retries(self):
+        self.runtime.busy.return_value = True
+        self.assertEqual(poll(self.root, apply=True)['status'], 'deferred-busy')
+        self.runtime.deploy.assert_not_called()
+        self.runtime.busy.return_value = False
+        self.assertEqual(poll(self.root, apply=True)['status'], 'success')
+        self.runtime.deploy.assert_called_once()
+
+    def test_worker_claim_race_does_not_permanently_block_revision(self):
+        self.runtime.deploy.return_value = {
+            'status': 'rejected', 'failure': 'Busy', 'recovery_errors': []}
+        self.assertEqual(poll(self.root, apply=True)['status'], 'deferred-busy')
+        saved = json.loads((self.root / 'delivery-result.json').read_text())
+        self.assertEqual(saved['status'], 'deferred-busy')
+        self.runtime.deploy.return_value = {'status': 'success'}
+        self.assertEqual(poll(self.root, apply=True)['status'], 'success')
+        self.assertEqual(self.runtime.deploy.call_count, 2)
+
+    def test_real_failure_or_incomplete_recovery_still_blocks_retry(self):
+        for journal in ({'status': 'rejected', 'failure': 'ValueError'},
+                        {'status': 'recovery_required', 'failure': 'Busy',
+                         'recovery_errors': ['resume']},
+                        {'status': 'rolled_back', 'failure': 'Busy'}):
+            with self.subTest(journal=journal):
+                (self.root / 'delivery-result.json').unlink(missing_ok=True)
+                self.runtime.deploy.reset_mock()
+                self.runtime.deploy.return_value = journal
+                self.assertEqual(poll(self.root, apply=True)['status'], journal['status'])
+                self.assertEqual(poll(self.root, apply=True)['status'],
+                                 'blocked-after-failed-deployment')
+                self.runtime.deploy.assert_called_once()
 
 
 if __name__ == "__main__":

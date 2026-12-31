@@ -1,4 +1,5 @@
 """Fixed administrative operations; never print application environment values."""
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -7,8 +8,26 @@ import time
 
 from designer_delivery import atomic_json
 from designer_runtime import Runtime, private_json
+from deploykit import tree_digest
 
 ROOT = Path('/var/lib/designer-delivery')
+
+
+def persistent_summary(mounts):
+    """Return counts and aggregate hashes, never filenames or file contents."""
+    result = {}
+    for name in ('config', 'src-config', 'enhancements', 'backups'):
+        try:
+            root = Path(mounts[name])
+            if not root.is_dir() or root.is_symlink():
+                raise ValueError('Persistent directory unavailable')
+            files = tree_digest(root)
+            digest = hashlib.sha256(json.dumps(files, sort_keys=True,
+                                               separators=(',', ':')).encode()).hexdigest()
+            result[name] = {'files': len(files), 'sha256': digest}
+        except Exception as error:
+            result[name] = {'error': type(error).__name__}
+    return result
 
 
 def status(root=ROOT):
@@ -29,6 +48,7 @@ def status(root=ROOT):
             result['health'] = 'healthy'
         except Exception as error:
             result['health'] = type(error).__name__
+        result['persistent_data'] = persistent_summary(runtime.settings['mounts'])
     return result
 
 
