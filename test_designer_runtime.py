@@ -4,9 +4,9 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from designer_runtime import http, Runtime
+from designer_runtime import drift, http, MOUNTS, Runtime, source_baseline
 
 
 class RuntimeTests(unittest.TestCase):
@@ -75,6 +75,48 @@ class RuntimeTests(unittest.TestCase):
                     patch.object(runtime, 'stop', side_effect=stop) as removal, patch('designer_runtime.time.sleep'):
                 runtime.hook('stop_candidate', root / 'new', 'run', root / 'data')
             removal.assert_called_once()
+
+
+class DriftTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name).resolve()
+        (self.root / 'shared').mkdir()
+        source = self.root / 'source'
+        source.mkdir()
+        (source / 'page.tsx').write_text('original')
+        (self.root / 'shared/source-baseline.json').write_text(json.dumps(
+            source_baseline(source, ['page.tsx'])))
+        self.runtime = Mock()
+        self.runtime.root = self.root
+        self.runtime.settings = {'source': str(source), 'mounts': {
+            name: str(self.root / name) for name in MOUNTS}}
+        self.runtime.active.return_value = {'container': 'live', 'image': 'pinned-image'}
+        self.record = {'Image': 'pinned-image', 'Mounts': [
+            {'Destination': target, 'Source': self.runtime.settings['mounts'][name],
+             'Type': 'bind', 'RW': True} for name, target in MOUNTS.items()]}
+        self.runtime.inspect.return_value = self.record
+
+    @patch('designer_runtime.docker', return_value='A /app/data\nA /app/data/enhancements\nC /app/src\nC /app/src/config')
+    def test_verified_mount_directory_creation_is_not_source_drift(self, command):
+        self.assertEqual(drift(self.runtime), [])
+
+    @patch('designer_runtime.docker', return_value='C /app/.next\nA /app/.next/cache\nA /app/.next/cache/image.png\nC /app/.next/server/app.js\nA /app/data/unexpected.js')
+    def test_cache_activity_does_not_hide_compiled_code_or_unmounted_changes(self, command):
+        self.assertEqual(drift(self.runtime), ['/app/.next/server/app.js', '/app/data/unexpected.js'])
+
+    @patch('designer_runtime.docker', return_value='C /app/.next')
+    def test_parent_without_cache_activity_remains_drift(self, command):
+        self.assertEqual(drift(self.runtime), ['/app/.next'])
+
+    @patch('designer_runtime.docker', return_value='')
+    def test_changed_source_and_wrong_or_unexpected_mounts_are_rejected(self, command):
+        (Path(self.runtime.settings['source']) / 'page.tsx').write_text('edited')
+        self.record['Mounts'][0]['Source'] = str(self.root / 'wrong-config')
+        self.record['Mounts'].append({'Destination': '/app/.next/server',
+                                     'Source': str(self.root / 'override'), 'Type': 'bind', 'RW': True})
+        self.assertEqual(drift(self.runtime), ['mount:config', 'mount:unexpected:/app/.next/server', 'page.tsx'])
 
 
 if __name__ == '__main__':

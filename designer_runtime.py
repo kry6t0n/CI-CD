@@ -305,8 +305,35 @@ def drift(runtime):
     inspected = runtime.inspect(state['container'])
     if inspected['Image'] != state['image']:
         changed.append('running-image')
-    for row in docker('diff', state['container']).splitlines():
+    actual_mounts = {mount['Destination']: mount for mount in inspected.get('Mounts', [])}
+    verified_mounts = []
+    for name, target in MOUNTS.items():
+        mount = actual_mounts.get(target)
+        if (not mount or mount.get('Type') != 'bind' or not mount.get('RW')
+                or Path(mount['Source']).resolve() != Path(runtime.settings['mounts'][name]).resolve()):
+            changed.append('mount:' + name)
+        else:
+            verified_mounts.append(target)
+    for target in actual_mounts:
+        if target.startswith('/app/') and target not in MOUNTS.values():
+            changed.append('mount:unexpected:' + target)
+    rows = docker('diff', state['container']).splitlines()
+    caches = ('/app/.next/cache', '/app/node_modules/.cache')
+    cache_activity = [cache for cache in caches if any(
+        row[2:] == cache or row[2:].startswith(cache + '/') for row in rows)]
+    for row in rows:
         path = row[2:]
-        if path.startswith('/app/') and not path.startswith(('/app/.next/cache/', '/app/node_modules/.cache/')):
-            changed.append(path)
+        if not path.startswith('/app/'):
+            continue
+        if any(path == cache or path.startswith(cache + '/') for cache in caches):
+            continue
+        if any(path == target or path.startswith(target + '/') for target in verified_mounts):
+            continue
+        # Docker creates mount points and reports their parent directory metadata.
+        # Ignore only those directories, after verifying the live bind sources.
+        if row[:1] in ('A', 'C') and any(target.startswith(path + '/') for target in verified_mounts):
+            continue
+        if row[:1] == 'C' and any(cache.startswith(path + '/') for cache in cache_activity):
+            continue
+        changed.append(path)
     return sorted(set(changed))

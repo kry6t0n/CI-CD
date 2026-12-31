@@ -30,8 +30,8 @@ jobs:
         run: node --test test_novotent_gateway.cjs
       - name: Verify explicit GitHub delivery and frontend rollback
         run: python -m unittest -v test_github_delivery test_application_rollout test_automatic_delivery test_operations_retention test_constructor_recovery test_delivery_install test_delivery_install_dependencies test_service_health test_audit_vm_storage
-      - name: Verify designer Docker release identity and checksums
-        run: python -m unittest -v test_designer_release
+      - name: Verify designer source delivery, data checks and rollback
+        run: python -m unittest -v test_designer_release test_designer_source test_designer_delivery test_designer_runtime test_designer_gateway test_designer_commission test_designer_update test_designer_admin
       - name: Test release, verified backups, rollback and notification outbox
         run: python -m unittest -v test_deploykit
       - name: Test component selection and exact Git release comparisons
