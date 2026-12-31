@@ -61,6 +61,14 @@ class SourceTests(unittest.TestCase):
             build_source(self.root, self.config, SourceGitHub())
         command.assert_not_called()
 
+    @patch("designer_source.run")
+    @patch("designer_source.shutil.disk_usage")
+    def test_low_disk_blocks_clone_and_build(self, usage, command):
+        usage.return_value.free = 1024**3
+        with self.assertRaisesRegex(ValueError, "disk space"):
+            build_source(self.root, self.config, SourceGitHub())
+        command.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

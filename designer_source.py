@@ -43,6 +43,8 @@ def build_source(root, config, github, active_commit=None):
         if receipts.get(head) != actual:
             raise ValueError("Cached source receipt mismatch")
         return {"status": "verified", "commit": head, "directory": str(destination)}
+    if shutil.disk_usage(root).free < config.get("minimum_build_free_bytes", 5 * 1024**3):
+        raise ValueError("Insufficient disk space for source build; production unchanged")
     logs = root / "logs"
     logs.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=incoming, prefix="source-") as temporary:
@@ -63,9 +65,12 @@ def build_source(root, config, github, active_commit=None):
                 "project": "designer-web", "commit": head}), encoding="utf-8")
             dockerfile = (checkout / "Dockerfile").read_text()
             # The test target shares the existing npm-ci dependency layer.
-            target = "\nFROM deps AS source-tests\nCOPY . .\nRUN npm test -- --runInBand\n"
+            target = ("\nFROM deps AS source-tests\nCOPY . .\n"
+                      "RUN npm test -- --runInBand && printf passed > /tmp/designer-tests-passed\n"
+                      "FROM scratch AS source-test-result\n"
+                      "COPY --from=source-tests /tmp/designer-tests-passed /designer-tests-passed\n")
             (checkout / "Dockerfile.source-check").write_text(dockerfile + target)
-            run(["docker", "build", "--target", "source-tests", "-f",
+            run(["docker", "build", "--target", "source-test-result", "-f",
                  "Dockerfile.source-check", "."], log, checkout)
             (checkout / "Dockerfile.source-check").unlink()
             image = "designer-source:" + head

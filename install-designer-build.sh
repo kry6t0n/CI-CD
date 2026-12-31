@@ -15,7 +15,10 @@ python3 -m py_compile "$tools/"*.py
 GH_CONFIG_DIR="$root/auth" gh api repos/Lumitorus/easy_designer_easy --jq .default_branch
 install -o root -g root -m 644 "$stage/designer-source-build.service" /etc/systemd/system/designer-source-build.service
 install -o root -g root -m 755 "$stage/designer-build-status.sh" /usr/local/sbin/designer-build-status
+install -o root -g root -m 755 "$stage/designer-build-start.sh" /usr/local/sbin/designer-build-start
+install -o root -g root -m 755 "$stage/designer-build-stop.sh" /usr/local/sbin/designer-build-stop
 printf '%s\n' 'kry6t0n ALL=(root) NOPASSWD: /usr/local/sbin/designer-build-status ""' > "$stage/sudoers"
+printf '%s\n' 'kry6t0n ALL=(root) NOPASSWD: /usr/local/sbin/designer-build-start "", /usr/local/sbin/designer-build-stop ""' >> "$stage/sudoers"
 visudo -cf "$stage/sudoers"
 install -o root -g root -m 440 "$stage/sudoers" /etc/sudoers.d/designer-build-status
 systemctl daemon-reload
