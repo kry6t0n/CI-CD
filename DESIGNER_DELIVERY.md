@@ -31,9 +31,12 @@ sudo /usr/local/sbin/designer-delivery-control start
 sudo /usr/local/sbin/designer-delivery-control stop
 sudo /usr/local/sbin/designer-delivery-control rollback
 sudo /usr/local/sbin/designer-delivery-control recheck
+sudo /usr/local/sbin/designer-delivery-control update
 ```
 
-`start` запускает один опрос агента; `stop` выключает таймер, не обрывая текущий выпуск. `rollback` выключает таймер и возвращает предыдущую подтверждённую версию без восстановления старых данных. `recheck` повторяет первичный ввод, если он ещё не завершён; уже введённую установку не переключает повторно. Обновление доверенных root-файлов требует установки новой проверенной поставки с sudo.
+`start` запускает один опрос агента; `stop` выключает таймер, не обрывая текущий выпуск. `rollback` выключает таймер и возвращает предыдущую подтверждённую версию без восстановления старых данных. `recheck` повторяет первичный ввод, если он ещё не завершён; уже введённую установку не переключает повторно.
+
+`update` обновляет фиксированный список Python-файлов агента из точного коммита `main` доверенного репозитория `kry6t0n/CI-CD`, проверяя разрешённого автора и синтаксис всех файлов до установки. Она не принимает URL, путь или команду от SSH-пользователя. Это явное обновление кода, выполняемого с root; право записи в `main` инструментария следует считать правом обновлять этот агент. Обновление unit-файлов, шлюза и правил sudo требует отдельной установки с sudo.
 
 Для диагностики доступны `candidate-result.json`, `rehearsal-result.json`, `commission-result.json`, `delivery-result.json`, `journal.json` и журналы systemd. Вывод статуса не содержит переменных окружения приложения. Последний тестовый скриншот можно прочитать фиксированной командой `designer-delivery-control image`.
 
@@ -46,7 +49,7 @@ sudo /usr/local/sbin/designer-delivery-control recheck
 ## Проверки кода агента
 
 ```text
-python -m unittest -v test_designer_release test_designer_source test_designer_delivery test_designer_runtime test_designer_gateway test_designer_commission
+python -m unittest -v test_designer_release test_designer_source test_designer_delivery test_designer_runtime test_designer_gateway test_designer_commission test_designer_update
 ```
 
 Это проверки механизма на ПК. Результат реальной репетиции Docker и рабочего переключения нужно подтверждать отдельно по отчётам ВМ.

@@ -16,6 +16,7 @@ case "$1" in
     systemctl start --no-block designer-rollback.service
     ;;
   recheck) systemctl start --no-block designer-commission.service ;;
+  update) python3 /opt/designer-delivery/tools/designer_update.py ;;
   image) cat /var/lib/designer-delivery/candidate-front.png ;;
   *) exit 1 ;;
 esac

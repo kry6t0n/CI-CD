@@ -193,8 +193,10 @@ def commission(root, tools, expected_image):
     env = root / 'shared/runtime.env'
     env.write_text(''.join(key + '=' + value + '\n' for key, value in environment.items()))
     env.chmod(0o600)
-    tracked = subprocess.check_output(['git', '-c', 'safe.directory=' + source, '-C', source,
-                                       'ls-files', '-z']).decode().split('\0')
+    tree = GitHub(config['repository']).api('git/trees/' + head + '?recursive=1')
+    if tree.get('truncated'):
+        raise ValueError('Source inventory was truncated')
+    tracked = [item['path'] for item in tree['tree'] if item['type'] == 'blob']
     paths = [name for name in tracked if name and not name.startswith(
         ('.env', 'src/config/', 'config/', 'data/', 'backups/'))]
     private_json(root / 'shared/source-baseline.json', source_baseline(source, paths))
