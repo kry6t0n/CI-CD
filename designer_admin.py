@@ -3,7 +3,6 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import time
 
@@ -33,22 +32,11 @@ def persistent_summary(mounts):
 
 def status(root=ROOT):
     result = {'disk_free_bytes': shutil.disk_usage(root).free}
-    storage = {}
-    for name, command in (
-            ('directories', ['du', '-x', '-B1', '--max-depth=1', '/var', '/home', '/opt']),
-            ('docker', ['docker', 'system', 'df', '-v']),
-            ('build_cache', ['docker', 'buildx', 'du', '--format=json'])):
-        try:
-            storage[name] = subprocess.check_output(command, stderr=subprocess.DEVNULL,
-                                                     text=True, timeout=45)
-        except Exception as error:
-            storage[name] = {'error': type(error).__name__}
-    result['storage_audit'] = storage
     config = root / 'delivery.json'
     if config.exists():
         value = json.loads(config.read_text())
         result.update(automatic=value.get('automatic', False), provider=value.get('provider'))
-    for name in ('candidate-result', 'rehearsal-result', 'commission-result', 'delivery-result', 'last-result', 'tool-update-result'):
+    for name in ('candidate-result', 'rehearsal-result', 'commission-result', 'delivery-result', 'last-result', 'tool-update-result', 'storage-cleanup-reviewed-v1'):
         path = root / (name + '.json')
         if path.exists():
             result[name] = json.loads(path.read_text())
