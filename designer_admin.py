@@ -36,7 +36,7 @@ def status(root=ROOT):
     if config.exists():
         value = json.loads(config.read_text())
         result.update(automatic=value.get('automatic', False), provider=value.get('provider'))
-    for name in ('candidate-result', 'rehearsal-result', 'commission-result', 'delivery-result', 'last-result', 'tool-update-result', 'storage-cleanup-reviewed-v1'):
+    for name in ('candidate-result', 'rehearsal-result', 'commission-result', 'delivery-result', 'last-result', 'tool-update-result', 'storage-cleanup-reviewed-v1', 'automatic-cache-cleanup'):
         path = root / (name + '.json')
         if path.exists():
             result[name] = json.loads(path.read_text())

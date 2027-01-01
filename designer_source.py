@@ -7,8 +7,97 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 from designer_release import package_local, verify
+
+MANAGED_MARKER = 'easy-designer-managed-'
+REVIEWED_CACHE_IDS = ('p9mfbu39y4wrji06qtlm6wfib', 'ndsdgyey5j7thfm8k918bbqp0',
+                      'w4vqnb1o1hsed4imfzg18a6vh', 'ld58fsp9ju6kemfhhf739nvmt')
+COPY_STAGES = ('[builder 2/3] COPY . .', '[source-tests 1/2] COPY . .')
+
+
+def cache_command(root, *args):
+    directory = root / 'docker-config'
+    directory.mkdir(mode=0o700, exist_ok=True)
+    env = {**os.environ, 'DOCKER_CONFIG': str(directory),
+           'BUILDX_CONFIG': str(directory / 'buildx')}
+    return subprocess.check_output(['docker', 'buildx', *args], env=env,
+                                   text=True, timeout=180)
+
+
+def owned_cache(root, records):
+    """Only our explicit build markers, their COPY parents, and reviewed IDs."""
+    path = root / 'managed-build-cache.json'
+    owned = set(json.loads(path.read_text())) if path.exists() else set(REVIEWED_CACHE_IDS)
+    by_id = {row['ID']: row for row in records}
+    for row in records:
+        if MANAGED_MARKER not in row.get('Description', ''):
+            continue
+        owned.add(row['ID'])
+        for parent in row.get('Parents') or []:
+            if by_id.get(parent, {}).get('Description') in COPY_STAGES:
+                owned.add(parent)
+    owned.intersection_update(by_id)
+    from designer_delivery import atomic_json
+    atomic_json(path, sorted(owned))
+    return owned
+
+
+def cache_candidates(records, owned):
+    groups = {}
+    for row in records:
+        if row['ID'] in owned:
+            groups.setdefault(row.get('Description', ''), []).append(row)
+    protected = set()
+    for rows in groups.values():
+        # Keep at least the two newest records of every managed stage.
+        protected.update(row['ID'] for row in sorted(rows,
+            key=lambda row: row.get('CreatedAt', ''), reverse=True)[:2])
+    by_id = {row['ID']: row for row in records}
+    pending = list(protected)
+    while pending:
+        for parent in by_id.get(pending.pop(), {}).get('Parents') or []:
+            if parent not in protected:
+                protected.add(parent)
+                pending.append(parent)
+    return [row['ID'] for row in records if row['ID'] in owned
+            and row['ID'] not in protected and row.get('Reclaimable') is True
+            and row.get('Shared') is False]
+
+
+def maintain_build_cache(root, force=False):
+    """Bounded cache-only maintenance; never touches images or filesystem data."""
+    receipt = root / 'automatic-cache-cleanup.json'
+    free = shutil.disk_usage(root).free
+    previous = json.loads(receipt.read_text()) if receipt.exists() else {}
+    interval = 3600 if free < 6 * 1024**3 else 6 * 3600
+    if not force and time.time() - previous.get('checked_at', 0) < interval:
+        return previous
+    records = [json.loads(line) for line in cache_command(root, 'du', '--format=json').splitlines() if line]
+    owned = owned_cache(root, records)
+    candidates = cache_candidates(records, owned)
+    attempted = []
+    if free < 8 * 1024**3:
+        for identity in candidates[:32]:
+            if shutil.disk_usage(root).free >= 8 * 1024**3:
+                break
+            # Recheck on the daemon immediately before the exact-ID operation.
+            current = [json.loads(line) for line in cache_command(root, 'du', '--format=json').splitlines() if line]
+            row = next((item for item in current if item['ID'] == identity), None)
+            if not row or not row.get('Reclaimable') or row.get('Shared'):
+                continue
+            cache_command(root, 'prune', '--force', '--filter=id=' + identity,
+                          '--filter=until=48h')
+            attempted.append(identity)
+    result = {'status': 'checked', 'checked_at': time.time(),
+              'free_before': free, 'free_after': shutil.disk_usage(root).free,
+              'owned_records': len(owned), 'eligible_records': len(candidates),
+              'attempted_ids': attempted, 'keep_newest_per_stage': 2,
+              'minimum_unused_hours': 48, 'target_free_bytes': 8 * 1024**3}
+    from designer_delivery import atomic_json
+    atomic_json(receipt, result)
+    return result
 
 
 def run(args, log, cwd=None, timeout=1200, env=None):
@@ -23,6 +112,7 @@ def build_source(root, config, github, active_commit=None):
     if not re.fullmatch("[a-f0-9]{40}", head):
         raise ValueError("Invalid revision")
     if head == active_commit:
+        maintain_build_cache(root)
         return {"status": "already-current", "commit": head}
     metadata = github.api("commits/" + head)
     actor = metadata.get("committer") or {}
@@ -44,6 +134,7 @@ def build_source(root, config, github, active_commit=None):
         if receipts.get(head) != actual:
             raise ValueError("Cached source receipt mismatch")
         return {"status": "verified", "commit": head, "directory": str(destination)}
+    maintain_build_cache(root, force=True)
     if shutil.disk_usage(root).free < config.get("minimum_build_free_bytes", 5 * 1024**3):
         raise ValueError("Insufficient disk space for source build; production unchanged")
     logs = root / "logs"
@@ -71,9 +162,12 @@ def build_source(root, config, github, active_commit=None):
             (checkout / "public/release.json").write_text(json.dumps({
                 "project": "designer-web", "commit": head}), encoding="utf-8")
             dockerfile = (checkout / "Dockerfile").read_text()
+            dockerfile = dockerfile.replace('RUN npm run build',
+                'RUN : easy-designer-managed-build-v1 && npm run build')
+            (checkout / 'Dockerfile').write_text(dockerfile)
             # The test target shares the existing npm-ci dependency layer.
             target = ("\nFROM deps AS source-tests\nCOPY . .\n"
-                      "RUN npm test -- --runInBand && printf passed > /tmp/designer-tests-passed\n"
+                      "RUN : easy-designer-managed-tests-v1 && npm test -- --runInBand && printf passed > /tmp/designer-tests-passed\n"
                       "FROM scratch AS source-test-result\n"
                       "COPY --from=source-tests /tmp/designer-tests-passed /designer-tests-passed\n")
             (checkout / "Dockerfile.source-check").write_text(dockerfile + target)
@@ -83,6 +177,8 @@ def build_source(root, config, github, active_commit=None):
             image = "designer-source:" + head
             run(["docker", "build", "--platform", "linux/amd64", "-t", image, "."],
                 log, checkout, env=build_env)
+            owned_cache(root, [json.loads(line) for line in cache_command(
+                root, 'du', '--format=json').splitlines() if line])
             bundle = work / "bundle"
             package_local(image, head, bundle)
             verify(bundle, head)
