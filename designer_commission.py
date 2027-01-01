@@ -60,6 +60,8 @@ def isolated_rehearsal(parent, bundle, tools, mounts, network):
                 shutil.copytree(mounts[name], target)
             else:
                 target.mkdir()
+        for name in ('backups', 'enhancements'):
+            (live / name / 'preserve-verification.txt').write_text(secrets.token_hex(16))
         initialize(root, {'environment': 'test', 'identity': identity, 'network': network,
                           'mounts': {name: str(live / name) for name in MOUNTS}})
         (root / 'shared/runtime.env').write_text('IMAGE_GPU_TOKEN=' + secrets.token_hex(32) +
@@ -95,6 +97,7 @@ def isolated_rehearsal(parent, bundle, tools, mounts, network):
                 marker = live / 'config/rehearsal-preserve.json'
                 marker.write_text(json.dumps({'nonce': secrets.token_hex(8)}))
                 marker_bytes = marker.read_bytes()
+                preserved = tree_digest(live)
                 errors = []
                 done = threading.Event()
                 def monitor():
@@ -113,7 +116,7 @@ def isolated_rehearsal(parent, bundle, tools, mounts, network):
                 finally:
                     done.set()
                     watcher.join(timeout=15)
-                if outcome['status'] != expected or errors or marker.read_bytes() != marker_bytes:
+                if outcome['status'] != expected or errors or tree_digest(live) != preserved:
                     raise ValueError('Isolated deployment/rollback rehearsal failed: ' + json.dumps({
                         **outcome, 'expected': expected, 'http_errors': errors,
                         'data_preserved': marker.read_bytes() == marker_bytes}))
@@ -147,6 +150,76 @@ def compact_bundle(root, bundle):
     atomic_json(root / 'source-receipts.json', receipt)
     (bundle / 'image.tar.gz').unlink()
     return verify(bundle)
+
+
+def verify_live_delivery(root, tools):
+    """Explicit one-time acceptance: isolated failures, live rollback and return."""
+    receipt = root / 'full-cicd-verification-v1.json'
+    if receipt.exists():
+        return json.loads(receipt.read_text())
+    from designer_admin import rollback, persistent_summary
+    from designer_source import maintain_build_cache
+    runtime = Runtime(root)
+    original = runtime.active()
+    runtime.health(original)
+    if runtime.busy():
+        raise ValueError('Wait for image jobs before acceptance')
+    before = persistent_summary(runtime.settings['mounts'])
+    backup_before = tree_digest(root / 'backups')
+    config = json.loads((root / 'delivery.json').read_text())
+    previous = json.loads((root / 'previous.json').read_text())
+    print('Running isolated update, rejection and rollback with preserved test data.', flush=True)
+    scenarios = isolated_rehearsal(root, root / 'incoming' / original['commit'],
+                                    tools, runtime.settings['mounts'], runtime.settings['network'])
+    print('Checking actual cache maintenance without weakening retention.', flush=True)
+    cache = maintain_build_cache(root, force=True)
+    errors = []
+    done = threading.Event()
+    def monitor():
+        while not done.is_set():
+            try:
+                code, body = http(3000, '/api/camera-views/load')
+                if code != 200 or body.get('status') != 'success':
+                    errors.append(code)
+            except Exception as error:
+                errors.append(type(error).__name__)
+            done.wait(.1)
+    watcher = threading.Thread(target=monitor, daemon=True)
+    watcher.start()
+    try:
+        print('Verifying live rollback and return to the original confirmed instance.', flush=True)
+        rolled = rollback(root)
+        wait_gateway(3000, previous['commit'])
+        if persistent_summary(runtime.settings['mounts']) != before:
+            raise ValueError('Persistent data differed after rollback')
+        restored = rollback(root)
+        wait_gateway(3000, original['commit'])
+        runtime.health(original)
+        if runtime.active() != original:
+            raise ValueError('Original instance was not restored')
+    finally:
+        # Restore automation only after the original instance is healthy again.
+        runtime.health(original)
+        private_json(root / 'active.json', original)
+        private_json(root / 'current.json', {'release': original['release']})
+        private_json(root / 'previous.json', previous)
+        atomic_json(root / 'delivery.json', config)
+        runtime.control('resume')
+        done.set()
+        watcher.join(timeout=20)
+    after = persistent_summary(runtime.settings['mounts'])
+    backups_after = tree_digest(root / 'backups')
+    if before != after or backup_before != backups_after or errors:
+        raise ValueError('Acceptance detected data, backup or HTTP differences')
+    result = {'status': 'passed', 'original_commit': original['commit'],
+              'rollback_commit': rolled['commit'], 'restored_commit': restored['commit'],
+              'isolated_scenarios': scenarios, 'cache_check': cache,
+              'live_read_errors': errors, 'persistent_data_unchanged': True,
+              'agent_backups_unchanged': True, 'automatic_restored': config['automatic']}
+    atomic_json(receipt, result)
+    atomic_json(root / 'delivery-result.json', {'status': 'rollback-verified-restored',
+        'commit': original['commit'], 'automatic': config['automatic'], 'data_preserved': True})
+    return result
 
 
 def commission(root, tools, expected_image):

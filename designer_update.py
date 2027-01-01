@@ -120,3 +120,5 @@ if __name__ == '__main__':
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         print(json.dumps(update_tools(root, tools, GitHub('kry6t0n/CI-CD'))))
         print(json.dumps(cleanup_reviewed_cache(root)))
+        from designer_commission import verify_live_delivery
+        print(json.dumps(verify_live_delivery(root, tools)))

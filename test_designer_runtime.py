@@ -10,6 +10,21 @@ from designer_runtime import drift, http, MOUNTS, Runtime, source_baseline
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_retire_preserves_all_existing_backup_directories(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary).resolve()
+            (root/'.designer-agent').touch()
+            (root/'config.json').write_text('{"environment":"test"}')
+            (root/'active.json').write_text('{"container":"active"}')
+            (root/'instances').mkdir()
+            (root/'backups').mkdir()
+            for i in range(4):
+                folder=root/'backups'/format(i,'032x')
+                folder.mkdir();(folder/'preserve.txt').write_text(str(i))
+            runtime=Runtime(root)
+            runtime.retire()
+            self.assertEqual(len(list((root/'backups').glob('*/preserve.txt'))),4)
+
     def test_real_http_client_handles_get_and_post(self):
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):

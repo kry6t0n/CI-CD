@@ -114,11 +114,8 @@ class Runtime(Pilot):
             path = self.root / 'data' / name
             if path.exists():
                 shutil.rmtree(path)
-        backups = sorted((p for p in (self.root / 'backups').iterdir()
-                          if p.is_dir() and len(p.name) == 32 and all(c in '0123456789abcdef' for c in p.name)),
-                         key=lambda p: p.stat().st_mtime, reverse=True)
-        for path in backups[2:]:
-            shutil.rmtree(path)
+        # Backup retention requires its own explicit policy. Application/cache
+        # maintenance must not delete existing recovery copies.
 
     def control(self, action):
         config = json.loads((self.root / 'gateway.json').read_text(encoding='utf-8'))
