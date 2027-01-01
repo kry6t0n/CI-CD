@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from datetime import datetime, timezone
 
 from designer_release import package_local, verify
 
@@ -95,6 +96,31 @@ def maintain_build_cache(root, force=False):
               'owned_records': len(owned), 'eligible_records': len(candidates),
               'attempted_ids': attempted, 'keep_newest_per_stage': 2,
               'minimum_unused_hours': 48, 'target_free_bytes': 8 * 1024**3}
+    from designer_delivery import atomic_json
+    atomic_json(receipt, result)
+    return result
+
+
+def verify_cache_age_guard(root):
+    receipt = root / 'cache-age-guard.json'
+    if receipt.exists():
+        return json.loads(receipt.read_text())
+    records = [json.loads(line) for line in cache_command(root, 'du', '--format=json').splitlines() if line]
+    selected = None
+    for row in records:
+        if row['ID'] not in REVIEWED_CACHE_IDS or row.get('Shared') or not row.get('Reclaimable'):
+            continue
+        born = datetime.fromisoformat(row['CreatedAt'][:19]).replace(tzinfo=timezone.utc).timestamp()
+        if 0 <= time.time() - born < 24 * 3600:
+            selected = row['ID']
+            break
+    if selected is None:
+        raise ValueError('No reviewed fresh cache available for age-guard test')
+    cache_command(root, 'prune', '--force', '--filter=id=' + selected, '--filter=until=48h')
+    after = [json.loads(line) for line in cache_command(root, 'du', '--format=json').splitlines() if line]
+    if not any(row['ID'] == selected for row in after):
+        raise ValueError('Fresh cache was not preserved by daemon age filter')
+    result = {'status': 'passed', 'fresh_record_preserved': True, 'filter': 'until=48h'}
     from designer_delivery import atomic_json
     atomic_json(receipt, result)
     return result

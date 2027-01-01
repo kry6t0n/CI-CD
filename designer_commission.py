@@ -156,6 +156,13 @@ def verify_live_delivery(root, tools):
     """Explicit one-time acceptance: isolated failures, live rollback and return."""
     receipt = root / 'full-cicd-verification-v1.json'
     if receipt.exists():
+        baseline = root / 'acceptance-backup-baseline.json'
+        current = tree_digest(root / 'backups')
+        if not baseline.exists():
+            private_json(baseline, current)
+        saved = json.loads(baseline.read_text())
+        if any(current.get(name) != digest for name, digest in saved.items()):
+            raise ValueError('An existing backup changed or disappeared')
         return json.loads(receipt.read_text())
     from designer_admin import rollback, persistent_summary
     from designer_source import maintain_build_cache
@@ -166,6 +173,7 @@ def verify_live_delivery(root, tools):
         raise ValueError('Wait for image jobs before acceptance')
     before = persistent_summary(runtime.settings['mounts'])
     backup_before = tree_digest(root / 'backups')
+    private_json(root / 'acceptance-backup-baseline.json', backup_before)
     config = json.loads((root / 'delivery.json').read_text())
     previous = json.loads((root / 'previous.json').read_text())
     print('Running isolated update, rejection and rollback with preserved test data.', flush=True)

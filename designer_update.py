@@ -122,3 +122,5 @@ if __name__ == '__main__':
         print(json.dumps(cleanup_reviewed_cache(root)))
         from designer_commission import verify_live_delivery
         print(json.dumps(verify_live_delivery(root, tools)))
+        from designer_source import verify_cache_age_guard
+        print(json.dumps(verify_cache_age_guard(root)))

@@ -36,7 +36,7 @@ def status(root=ROOT):
     if config.exists():
         value = json.loads(config.read_text())
         result.update(automatic=value.get('automatic', False), provider=value.get('provider'))
-    for name in ('candidate-result', 'rehearsal-result', 'commission-result', 'delivery-result', 'last-result', 'tool-update-result', 'storage-cleanup-reviewed-v1', 'automatic-cache-cleanup', 'full-cicd-verification-v1'):
+    for name in ('candidate-result', 'rehearsal-result', 'commission-result', 'delivery-result', 'last-result', 'tool-update-result', 'storage-cleanup-reviewed-v1', 'automatic-cache-cleanup', 'full-cicd-verification-v1', 'cache-age-guard'):
         path = root / (name + '.json')
         if path.exists():
             result[name] = json.loads(path.read_text())
@@ -51,6 +51,12 @@ def status(root=ROOT):
         result['persistent_data'] = persistent_summary(runtime.settings['mounts'])
         result['agent_backups'] = persistent_summary({name: str(root / 'backups')
             for name in ('config', 'src-config', 'enhancements', 'backups')})['backups']
+        baseline = root / 'acceptance-backup-baseline.json'
+        if baseline.exists():
+            saved = json.loads(baseline.read_text())
+            current = tree_digest(root / 'backups')
+            result['protected_agent_backups'] = {'files': len(saved),
+                'unchanged': all(current.get(name) == digest for name, digest in saved.items())}
         try:
             result['production_drift'] = drift(runtime)
         except Exception as error:
