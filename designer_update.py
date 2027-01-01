@@ -120,7 +120,5 @@ if __name__ == '__main__':
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         print(json.dumps(update_tools(root, tools, GitHub('kry6t0n/CI-CD'))))
         print(json.dumps(cleanup_reviewed_cache(root)))
-        from designer_commission import verify_live_delivery
-        print(json.dumps(verify_live_delivery(root, tools)))
-        from designer_source import verify_cache_age_guard
-        print(json.dumps(verify_cache_age_guard(root)))
+        # Acceptance exercises have completed. Normal tool updates must never
+        # trigger deployment rehearsals or switch the production route.
