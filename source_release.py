@@ -28,6 +28,70 @@ def source_workspace(incoming):
                 else:link.unlink()
 
 
+def cleanup_build_cache(root, dry_run=False, now=None):
+    """Called only by the serialized source builder, before any cache is in use.
+
+    Never visits incoming artifacts, runtimes, backups, user temp or dependencies.
+    Reparse points anywhere in a candidate cause that candidate to be preserved.
+    """
+    from operations_retention import regular_tree
+    from production_watchdog import save
+    root=Path(root).resolve()
+    now=time.time() if now is None else now
+    removed=[];skipped=[];freed=0
+    cache=root/'build-cache'
+    def plain(path):
+        return path.exists() and path.resolve()==path.absolute() and not path.is_symlink() and not (getattr(path.lstat(),'st_file_attributes',0)&0x400)
+    if not plain(cache):
+        return {'status':'cache-cleanup-skipped','reason':'Cache missing or linked','removed':[]}
+    # References can come from pending/active operations as well as previous receipts.
+    references=[]
+    for path in [root/'active-production.json',*(root/'operations').glob('*.json')]:
+        if not path.exists():continue
+        try:
+            def visit(value):
+                if isinstance(value,dict):
+                    for v in value.values():visit(v)
+                elif isinstance(value,list):
+                    for v in value:visit(v)
+                elif isinstance(value,str):
+                    p=Path(value)
+                    if p.is_absolute():references.append(p.resolve())
+            visit(json.loads(path.read_text(encoding='utf-8-sig')))
+        except (OSError,ValueError,TypeError):
+            # Unreadable state: fail closed rather than miss a live reference.
+            return {'status':'cache-cleanup-skipped','reason':'Unreadable operations state','removed':[]}
+    def protected(path):
+        return any(ref==path or ref.is_relative_to(path) or path.is_relative_to(ref) for ref in references)
+    candidates=[]
+    frontend=cache/'frontend'
+    if plain(frontend):
+        entries=sorted([p for p in frontend.iterdir() if re.fullmatch('[a-f0-9]{64}',p.name) and plain(p)],key=lambda p:p.stat().st_mtime,reverse=True)
+        for path in entries[2:]:
+            if now-path.stat().st_mtime>7*86400:candidates.append(path)
+    compiler=cache/'compiler'
+    if plain(compiler):
+        for identity in compiler.iterdir():
+            if not re.fullmatch('[a-f0-9]{64}',identity.name) or not plain(identity):continue
+            # Only disposable compiler output; keep workspace, source receipt and junction.
+            workspace=identity/'workspace'
+            if not plain(workspace):continue
+            path=workspace/'build'
+            if plain(path) and now-path.stat().st_mtime>14*86400:candidates.append(path)
+    for path in sorted(candidates,key=lambda p:p.stat().st_mtime):
+        if not path.resolve().is_relative_to(cache) or protected(path) or not path.is_dir() or not regular_tree(path):
+            skipped.append(str(path.relative_to(root)));continue
+        size=sum(p.stat().st_size for p in path.rglob('*') if p.is_file())
+        if not dry_run:shutil.rmtree(path)
+        removed.append(str(path.relative_to(root)));freed+=size
+    report={'status':'cache-cleanup-planned' if dry_run else 'cache-cleanup-complete',
+        'removed':removed,'preserved':skipped,'bytesFreed':0 if dry_run else freed,
+        'wouldFreeBytes':freed,'freeGiB':round(shutil.disk_usage(root).free/1024**3,2),
+        'policy':'Only old build-cache/frontend (keep newest 2, age 7 days) and compiler workspace/build (14 days). No dependencies, backups, rollback versions or application data.'}
+    if not dry_run:save(root/'operations/source-cache-cleanup.json',report)
+    return report
+
+
 def build_progress(root,commit,phase):
     from production_watchdog import save
     path=root/'operations/source-build-progress.json'
@@ -108,6 +172,7 @@ def cached_frontend(checkout,root,commit,tracked,runtime=None):
         real_directory(cache)
         expected=receipts.get(key)
         if not expected or digest_tree(cache)!=expected:raise ValueError('Verified frontend cache changed')
+        os.utime(cache,None)  # Last reuse, for safe age-based eviction.
         shutil.copytree(cache,checkout/'build')
         (checkout/'build/release.json').write_text(json.dumps({'commit':commit,'apiPrefix':'/__backend'}),encoding='utf-8')
         (root/'source-build-frontend.log').write_text(f'Verified frontend cache reused for commit {commit}\n',encoding='utf-8')
@@ -224,8 +289,9 @@ def source_stage(root, config):
             raise ValueError('Local source package changed')
         build_progress(root,commit,'complete')
         return {**report, 'status': 'already-staged'}
+    cleanup_build_cache(root)
     if shutil.disk_usage(root).free < 4 * 1024**3:
-        raise ValueError('Local build requires at least 4 GiB free')
+        raise ValueError('Local build requires at least 4 GiB free after safe cache cleanup; backups and rollback versions preserved')
     env = {k: v for k, v in os.environ.items() if k.upper() in (
         'PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'APPDATA',
         'LOCALAPPDATA', 'USERPROFILE', 'HOME', 'GH_CONFIG_DIR')}

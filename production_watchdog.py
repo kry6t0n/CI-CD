@@ -266,7 +266,8 @@ class Supervisor:
         if time.time() >= self.state.get('nextRetention', 0):
             try:
                 from operations_retention import cleanup
-                result = cleanup(self.root)
+                result = cleanup(self.root, dry_run=True)
+                result['policy'] = 'Automatic backup deletion disabled; report only. All backups and rollback versions preserved.'
                 save(self.ops/'retention-report.json', result)
                 self.state['nextRetention'] = time.time() + (300 if result['status']=='retention-deferred' else 21600)
             except Exception as error:
