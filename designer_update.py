@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import subprocess
 
 from designer_delivery import GitHub, atomic_json
 
@@ -64,6 +65,52 @@ def update_tools(root, tools, github):
     return result
 
 
+# Explicit one-time plan reviewed from the VM storage inventory.
+STORAGE_CACHE_IDS = ('pc17bw3dgqb1z9hzsz34o3r5y', 'udh3k44buzq40o4ecn9jp24rl', 'pv4pyji79pnmu8rhzkz1qsolo', 'vmlwkveo5ozyhffai89xecfis', '5n8thcesliigqrtx3gfl3lfhv', 'jg2xeznjj5r9kdri3ps49tcal', 'otk79tm3fiofzua6lsemwkb2f', 'ln1ose7rdvmal5937um81cdg3', 'lz91x2h6eyht5x6bauvbtp8g2', 'k2hxviab1v8k4ooumfshepbsh', 'oenwo4pm40iyw2fp729de43ka')
+
+def cleanup_reviewed_cache(root):
+    receipt = root / 'storage-cleanup-reviewed-v1.json'
+    if receipt.exists():
+        return json.loads(receipt.read_text())
+    from designer_runtime import Runtime, drift
+    from designer_admin import persistent_summary
+    runtime = Runtime(root)
+    runtime.health(runtime.active())
+    if drift(runtime) or runtime.busy():
+        raise ValueError('Storage maintenance requires an idle healthy deployment')
+    env = {**os.environ, 'DOCKER_CONFIG': str(root / 'docker-config'),
+           'BUILDX_CONFIG': str(root / 'docker-config/buildx')}
+    def command(*args):
+        return subprocess.check_output(['docker', *args], env=env, text=True, timeout=180)
+    before = persistent_summary(runtime.settings['mounts'])
+    if any('error' in item for item in before.values()):
+        raise ValueError('Persistent data could not be verified')
+    images = set(command('image', 'ls', '--no-trunc', '--format={{.ID}}').splitlines())
+    free_before = __import__('shutil').disk_usage(root).free
+    removed = []
+    for identity in STORAGE_CACHE_IDS:
+        records = [json.loads(line) for line in command('buildx', 'du', '--format=json').splitlines() if line]
+        record = next((item for item in records if item['ID'] == identity), None)
+        if record is None:
+            continue
+        if not record.get('Reclaimable') or record.get('Shared'):
+            raise ValueError('Reviewed cache became shared or in use')
+        if record['Description'] not in ('[builder 2/3] COPY . .', '[source-tests 1/2] COPY . .',
+                                         'mount / from exec /bin/sh -c npm run build'):
+            raise ValueError('Unexpected cache description')
+        command('buildx', 'prune', '--force', '--filter=id=' + identity)
+        removed.append(identity)
+    runtime.health(runtime.active())
+    after = persistent_summary(runtime.settings['mounts'])
+    if before != after or images != set(command('image', 'ls', '--no-trunc', '--format={{.ID}}').splitlines()):
+        raise ValueError('Post-maintenance state requires review')
+    result = {'status': 'reviewed-cache-cleaned', 'cache_ids': removed,
+              'free_before': free_before, 'free_after': __import__('shutil').disk_usage(root).free,
+              'persistent_data_unchanged': True, 'images_unchanged': True}
+    atomic_json(receipt, result)
+    return result
+
+
 if __name__ == '__main__':
     root = Path('/var/lib/designer-delivery')
     tools = Path('/opt/designer-delivery/tools')
@@ -72,3 +119,4 @@ if __name__ == '__main__':
     with (root / 'delivery.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         print(json.dumps(update_tools(root, tools, GitHub('kry6t0n/CI-CD'))))
+        print(json.dumps(cleanup_reviewed_cache(root)))
